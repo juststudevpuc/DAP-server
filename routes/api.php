@@ -58,6 +58,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('isAdmin')->prefix('admin')->group(function () {
         Route::get('/users', [UserManagementController::class, 'index']);
         Route::put('/users/{user}/reset-password', [UserManagementController::class, 'adminResetPassword']);
+        Route::patch('/users/{id}/clear-telegram', [UserManagementController::class, 'clearTelegram']);
         Route::get('/company-summary', [WeeklyActionPlanController::class, 'companySummary']);
         Route::get('/member-plan', [WeeklyActionPlanController::class, 'getMemberPlan']);
         Route::get('/team-reports', [WeeklyActionPlanController::class, 'teamReportsSummary']);

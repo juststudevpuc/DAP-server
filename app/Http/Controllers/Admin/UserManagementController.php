@@ -109,4 +109,27 @@ class UserManagementController extends Controller
             'user' => $user
         ]);
     }
+
+    public function clearTelegram($id): JsonResponse
+    {
+        $user = User::find($id);
+
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'User not found.',
+            ], 404);
+        }
+
+        $user->telegram_chat_id = null;
+        $user->telegram_verify_token = null;
+        $user->saveOrFail();
+        $user->refresh();
+
+        return response()->json([
+            'success' => true,
+            'message' => "Telegram account cleared for {$user->name}.",
+            'user' => $user,
+        ]);
+    }
 }
