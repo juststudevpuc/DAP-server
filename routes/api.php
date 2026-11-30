@@ -47,6 +47,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/telegram/send-daily-images', [TelegramController::class, 'sendDailyImagesToTelegram']);
     Route::post('/telegram/send-weekly-images', [TelegramController::class, 'sendWeeklyImagesToTelegram']);
 
+    // Telegram ID clearing is restricted to Super Admins.
+    Route::patch('/admin/users/{id}/clear-telegram', [UserManagementController::class, 'clearTelegram'])
+        ->middleware('isSuperAdmin');
+
     // 🚨 Place this BEFORE the apiResource!
     Route::get('/weekly-plans/current', [WeeklyActionPlanController::class, 'current']);
 
@@ -58,7 +62,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('isAdmin')->prefix('admin')->group(function () {
         Route::get('/users', [UserManagementController::class, 'index']);
         Route::put('/users/{user}/reset-password', [UserManagementController::class, 'adminResetPassword']);
-        Route::patch('/users/{id}/clear-telegram', [UserManagementController::class, 'clearTelegram']);
         Route::get('/company-summary', [WeeklyActionPlanController::class, 'companySummary']);
         Route::get('/member-plan', [WeeklyActionPlanController::class, 'getMemberPlan']);
         Route::get('/team-reports', [WeeklyActionPlanController::class, 'teamReportsSummary']);

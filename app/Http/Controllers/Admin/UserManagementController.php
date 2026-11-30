@@ -14,7 +14,7 @@ class UserManagementController extends Controller
     {
         $currentUser = $request->user();
 
-        $query = User::select('id', 'name', 'email', 'role', 'created_at');
+        $query = User::select('id', 'name', 'email', 'role', 'created_at', 'telegram_chat_id');
 
         if ($currentUser->role === 'admin') {
             $query->where('role', '!=', 'super_admin');

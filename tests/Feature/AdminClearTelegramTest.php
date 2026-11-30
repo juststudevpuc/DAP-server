@@ -11,11 +11,11 @@ class AdminClearTelegramTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_admin_can_clear_telegram_link_and_user_can_link_a_new_account(): void
+    public function test_super_admin_can_clear_telegram_link_and_user_can_link_a_new_account(): void
     {
         Http::fake();
 
-        $admin = User::factory()->create(['role' => 'admin']);
+        $admin = User::factory()->create(['role' => 'super_admin']);
         $target = User::factory()->create([
             'telegram_chat_id' => 'old-chat-id',
             'telegram_verify_token' => 'stale-verification-token',
@@ -64,12 +64,33 @@ class AdminClearTelegramTest extends TestCase
 
     public function test_clear_telegram_returns_not_found_for_unknown_user(): void
     {
-        $admin = User::factory()->create(['role' => 'admin']);
+        $admin = User::factory()->create(['role' => 'super_admin']);
 
         $this->actingAs($admin, 'sanctum')
             ->patchJson('/api/admin/users/999999/clear-telegram')
             ->assertNotFound()
             ->assertJsonPath('success', false);
+    }
+
+    public function test_regular_admin_and_user_cannot_clear_telegram(): void
+    {
+        $target = User::factory()->create([
+            'telegram_chat_id' => 'existing-chat-id',
+        ]);
+
+        foreach (['admin', 'user'] as $role) {
+            $actor = User::factory()->create(['role' => $role]);
+
+            $this->actingAs($actor, 'sanctum')
+                ->patchJson("/api/admin/users/{$target->id}/clear-telegram")
+                ->assertForbidden()
+                ->assertJsonPath('message', 'Unauthorized. Super Admin access required.');
+        }
+
+        $this->assertDatabaseHas('users', [
+            'id' => $target->id,
+            'telegram_chat_id' => 'existing-chat-id',
+        ]);
     }
 
     public function test_clear_telegram_requires_admin_authentication(): void
