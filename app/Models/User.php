@@ -61,6 +61,11 @@ class User extends Authenticatable
         return $this->hasMany(WeeklyActionPlan::class);
     }
 
+    public function docRequirements(): HasMany
+    {
+        return $this->hasMany(DocRequirement::class);
+    }
+
     public function isSuperAdmin(): bool
 {
     return ($this->role ?? 'user') === 'super_admin';

@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\UserManagementController;
 use App\Http\Controllers\AdminSettingController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DailyMetricController;
+use App\Http\Controllers\DocRequirementController;
 use App\Http\Controllers\FlowchartController;
 use App\Http\Controllers\TelegramController;
 use App\Http\Controllers\WeeklyActionPlanController;
@@ -40,6 +41,12 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     Route::post('/flowcharts/generate', [FlowchartController::class, 'generate']);
+
+    Route::get('/doc-requirements', [DocRequirementController::class, 'index']);
+    Route::post('/doc-requirements', [DocRequirementController::class, 'store']);
+    Route::get('/doc-requirements/{id}', [DocRequirementController::class, 'show']);
+    Route::put('/doc-requirements/{id}', [DocRequirementController::class, 'update']);
+    Route::delete('/doc-requirements/{id}', [DocRequirementController::class, 'destroy']);
 
     Route::post('/weekly-plans/{weeklyPlan}/complete', [WeeklyActionPlanController::class, 'completeWeek']);
     Route::delete('/weekly-plans/{weeklyPlan}', [WeeklyActionPlanController::class, 'destroy']);
