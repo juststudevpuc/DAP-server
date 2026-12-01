@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\DocRequirement;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 
 class DocRequirementController extends Controller
 {
@@ -58,6 +61,60 @@ class DocRequirementController extends Controller
         return response()->json(null, 204);
     }
 
+    public function sendTelegram(Request $request, ?int $id = null): JsonResponse
+    {
+        if ($id !== null) {
+            $requirement = $request->user()->docRequirements()->findOrFail($id);
+        } else {
+            $requirement = new DocRequirement($request->validate($this->rules(true)));
+        }
+
+        $botToken = config('services.telegram.bot_token');
+        if (! is_string($botToken) || trim($botToken) === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Telegram bot is not configured.',
+            ], 503);
+        }
+
+        $chatId = $request->user()->telegram_chat_id ?: config('services.telegram.chat_id');
+        if (! is_string($chatId) || trim($chatId) === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Please connect your Telegram account first.',
+            ], 403);
+        }
+
+        $message = $this->telegramMessage($requirement);
+
+        try {
+            $response = Http::timeout(15)->post(
+                "https://api.telegram.org/bot{$botToken}/sendMessage",
+                [
+                    'chat_id' => $chatId,
+                    'text' => $message,
+                ]
+            );
+        } catch (ConnectionException) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to connect to Telegram. Please try again.',
+            ], 502);
+        }
+
+        if (! $response->successful() || $response->json('ok') !== true) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Telegram could not send this requirement.',
+            ], 502);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Requirement sent to Telegram.',
+        ]);
+    }
+
     private function rules(bool $creating): array
     {
         $required = $creating ? 'required' : 'sometimes|required';
@@ -87,5 +144,47 @@ class DocRequirementController extends Controller
             'approved_by_date' => ['sometimes', 'nullable', 'string', 'max:255'],
             'status' => ['sometimes', 'in:draft,confirmed,approved'],
         ];
+    }
+
+    private function telegramMessage(DocRequirement $requirement): string
+    {
+        $fields = [
+            'Company' => $requirement->company,
+            'Business Type' => $requirement->business_type,
+            'Code' => $requirement->code,
+            'Package' => $requirement->package,
+            'Request Name' => $requirement->request_name,
+            'Position' => $requirement->position,
+            'Request Date' => $requirement->request_date?->format('Y-m-d'),
+            'Salesperson' => $requirement->salesperson,
+            'Usage' => $requirement->usage,
+            'Important' => $requirement->important,
+            'Requirement Summary' => $requirement->requirement_summary,
+            'Impact of Requirement' => $requirement->impact_of_requirement,
+            'Purpose' => $requirement->purpose,
+            'Proposed Solution' => $requirement->proposed_solution,
+            'Prepared By' => $requirement->prepared_by_name,
+            'Prepared Date' => $requirement->prepared_by_date,
+            'Confirmed By' => $requirement->confirmed_by_name,
+            'Confirmed Date' => $requirement->confirmed_by_date,
+            'Checked By' => $requirement->checked_by_name,
+            'Checked Date' => $requirement->checked_by_date,
+            'Approved By' => $requirement->approved_by_name,
+            'Approved Date' => $requirement->approved_by_date,
+            'Status' => $requirement->status,
+        ];
+        $lines = ['Doc Requirement'];
+
+        foreach ($fields as $label => $value) {
+            if ($value !== null && $value !== '') {
+                $lines[] = "{$label}: {$value}";
+            }
+        }
+
+        $message = implode("\n", $lines);
+
+        return mb_strlen($message) > 4000
+            ? mb_substr($message, 0, 3988)."\n[truncated]"
+            : $message;
     }
 }

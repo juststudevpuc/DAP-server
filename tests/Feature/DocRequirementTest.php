@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class DocRequirementTest extends TestCase
@@ -104,6 +106,54 @@ class DocRequirementTest extends TestCase
         $this->deleteJson("/api/doc-requirements/{$requirement->id}")->assertNotFound();
 
         $this->assertDatabaseHas('doc_requirements', ['id' => $requirement->id]);
+    }
+
+    public function test_telegram_can_send_an_unsaved_payload_to_the_configured_chat(): void
+    {
+        config([
+            'services.telegram.bot_token' => 'test-telegram-token',
+            'services.telegram.chat_id' => 'configured-chat-id',
+        ]);
+        Http::fake(['*' => Http::response(['ok' => true])]);
+
+        $this->actingAs(User::factory()->create(), 'sanctum')
+            ->postJson('/api/doc-requirements/send-telegram', [
+                'company' => 'Acme Co.',
+                'request_name' => 'Payroll export',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            return str_contains($request->url(), '/bottest-telegram-token/sendMessage')
+                && $request['chat_id'] === 'configured-chat-id'
+                && str_contains($request['text'], 'Payroll export');
+        });
+    }
+
+    public function test_telegram_can_send_a_saved_requirement_to_the_linked_user_chat(): void
+    {
+        config([
+            'services.telegram.bot_token' => 'test-telegram-token',
+            'services.telegram.chat_id' => 'configured-chat-id',
+        ]);
+        Http::fake(['*' => Http::response(['ok' => true])]);
+
+        $user = User::factory()->create(['telegram_chat_id' => 'linked-chat-id']);
+        $requirement = $user->docRequirements()->create([
+            'company' => 'Acme Co.',
+            'request_name' => 'Saved workflow',
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson("/api/doc-requirements/{$requirement->id}/send-telegram")
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            return $request['chat_id'] === 'linked-chat-id'
+                && str_contains($request['text'], 'Saved workflow');
+        });
     }
 
     public function test_endpoints_require_authentication_and_validate_required_fields_and_status(): void

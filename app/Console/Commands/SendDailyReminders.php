@@ -63,7 +63,7 @@ class SendDailyReminders extends Command
 
     private function sendTelegramMessage($chatId, $userName)
     {
-        $botToken = env('TELEGRAM_BOT_TOKEN');
+        $botToken = config('services.telegram.bot_token');
 
         if (!$botToken) {
             $this->error('Telegram Bot Token is missing in environment variables.');

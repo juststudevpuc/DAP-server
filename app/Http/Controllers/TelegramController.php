@@ -21,7 +21,7 @@ class TelegramController extends Controller
         $token = Str::random(32);
         $user->update(['telegram_verify_token' => $token]);
 
-        $botUsername = env('TELEGRAM_BOT_USERNAME'); // e.g. MySystemAlertBot
+        $botUsername = config('services.telegram.bot_username'); // e.g. MySystemAlertBot
         $link = "https://t.me/{$botUsername}?start={$token}";
 
         return response()->json([
@@ -36,7 +36,7 @@ class TelegramController extends Controller
     public function handleWebhook(Request $request, string $secret): JsonResponse
     {
         // 1. Security Check
-        if ($secret !== env('TELEGRAM_WEBHOOK_SECRET')) {
+        if ($secret !== config('services.telegram.webhook_secret')) {
             abort(403, 'Unauthorized');
         }
 
@@ -92,7 +92,7 @@ class TelegramController extends Controller
      */
     private function replyToTelegram($chatId, $message)
     {
-        Http::post("https://api.telegram.org/bot" . env('TELEGRAM_BOT_TOKEN') . "/sendMessage", [
+        Http::post("https://api.telegram.org/bot" . config('services.telegram.bot_token') . "/sendMessage", [
             'chat_id' => $chatId,
             'text' => $message,
             'parse_mode' => 'HTML',
@@ -110,7 +110,7 @@ class TelegramController extends Controller
             return false;
         }
 
-        $response = Http::post("https://api.telegram.org/bot" . env('TELEGRAM_BOT_TOKEN') . "/sendMessage", [
+        $response = Http::post("https://api.telegram.org/bot" . config('services.telegram.bot_token') . "/sendMessage", [
             'chat_id' => $user->telegram_chat_id,
             'text' => $message,
             'parse_mode' => 'HTML',
@@ -179,7 +179,7 @@ class TelegramController extends Controller
         // 3. Send to Telegram using multipart/form-data
         $response = Http::attach(
             'photo', file_get_contents($file->getRealPath()), 'weekly_plan.png'
-        )->post("https://api.telegram.org/bot" . env('TELEGRAM_BOT_TOKEN') . "/sendPhoto", [
+        )->post("https://api.telegram.org/bot" . config('services.telegram.bot_token') . "/sendPhoto", [
             'chat_id' => $user->telegram_chat_id,
             'caption' => 'Here is your Action Plan!',
         ]);
@@ -251,7 +251,7 @@ class TelegramController extends Controller
 
         $response = Http::attach(
             'photo', file_get_contents($file->getRealPath()), 'daily_plan.png'
-        )->post("https://api.telegram.org/bot" . env('TELEGRAM_BOT_TOKEN') . "/sendPhoto", [
+        )->post("https://api.telegram.org/bot" . config('services.telegram.bot_token') . "/sendPhoto", [
             'chat_id' => $user->telegram_chat_id,
             'caption' => "{$dayTitle}",
         ]);
@@ -292,7 +292,7 @@ class TelegramController extends Controller
 
         $response = Http::attach(
             'photo', file_get_contents($file->getRealPath()), 'weekly_plan.png'
-        )->post("https://api.telegram.org/bot" . env('TELEGRAM_BOT_TOKEN') . "/sendPhoto", [
+        )->post("https://api.telegram.org/bot" . config('services.telegram.bot_token') . "/sendPhoto", [
             'chat_id' => $user->telegram_chat_id,
             'caption' => "📊 " . $caption,
         ]);

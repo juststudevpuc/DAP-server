@@ -66,7 +66,7 @@ class AdminSettingController extends Controller
             ], 400);
         }
 
-        $botToken = env('TELEGRAM_BOT_TOKEN');
+        $botToken = config('services.telegram.bot_token');
 
         if (!$botToken) {
             return response()->json([
