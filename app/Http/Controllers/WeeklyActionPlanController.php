@@ -484,6 +484,24 @@ class WeeklyActionPlanController extends Controller
         $year = (int) $validated['year'];
         $month = !empty($validated['month']) ? (int) $validated['month'] : null;
         $weekNumber = !empty($validated['week_number']) ? (int) $validated['week_number'] : null;
+        $note = $month !== null && $weekNumber !== null
+            ? TeamSummaryNote::where([
+                'year' => $year,
+                'month' => $month,
+                'week_number' => $weekNumber,
+            ])->first()
+            : null;
+        $notes = $note?->only([
+            'what_worked',
+            'what_didnt_work',
+            'what_to_improve',
+            'what_is_next',
+        ]) ?? array_fill_keys([
+            'what_worked',
+            'what_didnt_work',
+            'what_to_improve',
+            'what_is_next',
+        ], null);
 
         $query = WeeklyActionPlan::with(['user:id,name,email', 'dailyMetrics']);
 
@@ -605,26 +623,35 @@ class WeeklyActionPlanController extends Controller
             }
         }
 
+        $summary = [
+            'total_plans' => $plans->count(),
+            'targets' => [
+                'training' => $totalTargetTraining,
+                'onboarding' => $totalTargetOnboarding,
+                'graduated' => $totalTargetGraduated,
+            ],
+            'actuals' => [
+                'training' => $totalActualTraining,
+                'onboarding' => $totalActualOnboarding,
+                'graduated' => $totalActualGraduated,
+                'delays_cancels' => $totalDelaysCancels,
+            ],
+            // 💡 NEW: Send breakdowns to React
+            'category_totals' => $categoryTotals,
+            'graduation_breakdown' => $graduationBreakdown,
+        ];
+        $members = $memberBreakdown;
+
         return response()->json([
             'success' => true,
-            'summary' => [
-                'total_plans' => $plans->count(),
-                'targets' => [
-                    'training' => $totalTargetTraining,
-                    'onboarding' => $totalTargetOnboarding,
-                    'graduated' => $totalTargetGraduated,
-                ],
-                'actuals' => [
-                    'training' => $totalActualTraining,
-                    'onboarding' => $totalActualOnboarding,
-                    'graduated' => $totalActualGraduated,
-                    'delays_cancels' => $totalDelaysCancels,
-                ],
-                // 💡 NEW: Send breakdowns to React
-                'category_totals' => $categoryTotals,
-                'graduation_breakdown' => $graduationBreakdown,
+            'notes' => $notes,
+            'summary' => $summary,
+            'members' => $members,
+            'data' => [
+                'notes' => $notes,
+                'summary' => $summary,
+                'members' => $members,
             ],
-            'members' => $memberBreakdown,
         ]);
     }
 

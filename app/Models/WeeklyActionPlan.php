@@ -48,7 +48,9 @@ class WeeklyActionPlan extends Model
 
     public function dailyMetrics(): HasMany
     {
-        return $this->hasMany(DailyMetric::class, 'weekly_plan_id');
+        return $this->hasMany(DailyMetric::class, 'weekly_plan_id')
+            ->orderBy('record_date')
+            ->orderBy('id');
     }
 
     public function scopeFilterByPeriod($query, $year, $month, $week = null)

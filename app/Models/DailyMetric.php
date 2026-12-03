@@ -17,7 +17,7 @@ class DailyMetric extends Model
     protected function casts(): array
     {
         return [
-            'record_date' => 'datetime',
+            'record_date' => 'date:Y-m-d',
         ];
     }
 
