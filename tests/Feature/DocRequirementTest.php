@@ -79,6 +79,41 @@ class DocRequirementTest extends TestCase
         });
     }
 
+    public function test_ai_generation_retries_once_when_khmer_output_contains_thai_characters(): void
+    {
+        config(['services.gemini.fallback_models' => []]);
+        $requests = [];
+        $thaiOutput = $this->generatedRequirement();
+        $thaiOutput['purpose'] = 'ช่วยให้การทำงานผ่านขั้นตอนที่กำหนด';
+        Http::fake(function (ClientRequest $request) use (&$requests, $thaiOutput) {
+            $requests[] = $request;
+            $output = count($requests) === 1 ? $thaiOutput : $this->generatedRequirement();
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [['text' => json_encode($output)]],
+                    ],
+                ]],
+            ]);
+        });
+
+        $this->actingAs(User::factory()->create(), 'sanctum')
+            ->postJson('/api/doc-requirements/ai-generate', [
+                'prompt' => 'បន្ថែមរបាយការណ៍ប្រាក់ខែ',
+                'language' => 'km',
+            ])
+            ->assertOk()
+            ->assertExactJson($this->generatedRequirement());
+
+        $this->assertCount(2, $requests);
+        $firstPrompt = $requests[0]->data()['systemInstruction']['parts'][0]['text'];
+        $retryPrompt = $requests[1]->data()['systemInstruction']['parts'][0]['text'];
+        $this->assertStringContainsString('STRICT SCRIPT RULE', $firstPrompt);
+        $this->assertStringContainsString('Your previous output contained Thai characters.', $retryPrompt);
+        $this->assertStringContainsString('zero Thai characters.', $retryPrompt);
+    }
+
     public function test_ai_generation_requires_authentication_and_validates_prompt_and_language(): void
     {
         Http::fake();
