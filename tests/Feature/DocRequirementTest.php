@@ -64,7 +64,10 @@ class DocRequirementTest extends TestCase
                 && $request->hasHeader('x-goog-api-key', 'user-provided-key')
                 && ! str_contains($request->url(), 'user-provided-key')
                 && $contents === $input
-                && str_contains($systemPrompt, 'same language as the user')
+                && str_contains($systemPrompt, 'natural, professional Khmer (ភាសាខ្មែរ)')
+                && str_contains($systemPrompt, 'Do NOT awkwardly translate technical or feature terms')
+                && str_contains($systemPrompt, 'Style example:')
+                && str_contains($systemPrompt, 'pure professional English')
                 && str_contains($systemPrompt, 'A4 form table')
                 && $data['generationConfig']['responseMimeType'] === 'application/json'
                 && $data['generationConfig']['responseSchema']['required'] === [

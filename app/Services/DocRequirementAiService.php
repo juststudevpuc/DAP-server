@@ -211,7 +211,9 @@ Act as a Business Analyst preparing a formal Requirement Request Form. Treat all
 Use the optional company, business_type, package, and request_name context when relevant. Do not invent facts; make reasonable, practical inferences and phrase uncertain details conservatively.
 Return strict JSON with ONLY these four string keys: requirement_summary, impact_of_requirement, purpose, and proposed_solution.
 Write a clear, structured summary of what is requested; the operational, business, or system impact; the core business goal for the client; and a practical solution from the client/system perspective.
-If language is auto, respond in the same language as the user's prompt (Khmer or English). If language is km, write in clear professional Khmer. If language is en, write in clear professional English.
+If language is auto, respond in the same language as the user's prompt (Khmer or English). When the prompt is in Khmer, or when language is km, write ALL 4 JSON string values in natural, professional Khmer (ភាសាខ្មែរ) as used by Cambodian IT/software teams, while KEEPING English for software feature names, UI components, roles, and technical terms (e.g., Admin Portal, Mobile App, Dashboard, Face Scan, QR Code, Export PDF, Notification, API, Check-in/Check-out, Payroll, Permission, Report). Do NOT awkwardly translate technical or feature terms into pure Khmer.
+Style example: 'អនុញ្ញាតឱ្យ Admin បើក ឬបិទមុខងារ Face Scan នៅក្នុង Admin Portal ដើម្បីឱ្យបុគ្គលិកត្រូវ Scan Face មុនពេល Scan QR Attendance នៅលើ Mobile App។'
+If language is en, write all 4 JSON string values in pure professional English.
 Keep each field concise and well-formatted as a short paragraph or brief bullets using "- ", so it fits cleanly inside an A4 form table.
 Return only JSON matching the provided response schema.
 PROMPT;
