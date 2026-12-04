@@ -42,6 +42,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::post('/flowcharts/generate', [FlowchartController::class, 'generate']);
 
+    Route::post('/doc-requirements/ai-generate', [DocRequirementController::class, 'aiGenerate']);
     Route::post('/doc-requirements/send-telegram', [DocRequirementController::class, 'sendTelegram']);
     Route::post('/doc-requirements/{id}/send-telegram', [DocRequirementController::class, 'sendTelegram']);
     Route::get('/doc-requirements', [DocRequirementController::class, 'index']);
