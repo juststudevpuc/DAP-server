@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\WeeklyActionPlan;
 use App\Models\TeamSummaryNote;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 use App\Services\WeeklyPlanService;
 use App\Http\Resources\WeeklyPlanResource;
@@ -680,6 +681,13 @@ class WeeklyActionPlanController extends Controller
         ]));
 
         $note = TeamSummaryNote::updateOrCreate($key, $notes);
+        AuditLogger::log(
+            'company_summary.notes_saved',
+            $request,
+            "Saved company summary notes for {$key['year']}-{$key['month']}, week {$key['week_number']}.",
+            $note,
+            ['year' => $key['year'], 'month' => $key['month'], 'week_number' => $key['week_number']],
+        );
 
         return response()->json([
             'success' => true,

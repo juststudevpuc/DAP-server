@@ -2,10 +2,17 @@
 
 use App\Http\Controllers\Admin\UserManagementController;
 use App\Http\Controllers\AdminSettingController;
+use App\Http\Controllers\AnnouncementController;
+use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DailyMetricController;
+use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\DocRequirementController;
 use App\Http\Controllers\FlowchartController;
+use App\Http\Controllers\IntegrationController;
+use App\Http\Controllers\SuperAdminDashboardController;
+use App\Http\Controllers\SuperAdminHealthController;
+use App\Http\Controllers\SuperAdminSessionController;
 use App\Http\Controllers\TelegramController;
 use App\Http\Controllers\WeeklyActionPlanController;
 use App\Models\User;
@@ -94,6 +101,21 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Super Admin Exclusive Group
     Route::middleware('isSuperAdmin')->prefix('super-admin')->group(function () {
+        Route::get('/overview', [SuperAdminDashboardController::class, 'overview']);
+        Route::get('/settings', [SuperAdminDashboardController::class, 'settings']);
+        Route::put('/settings', [SuperAdminDashboardController::class, 'updateSettings']);
+        Route::get('/departments', [DepartmentController::class, 'index']);
+        Route::post('/departments', [DepartmentController::class, 'store']);
+        Route::put('/departments/{department}', [DepartmentController::class, 'update']);
+        Route::delete('/departments/{department}', [DepartmentController::class, 'destroy']);
+        Route::get('/audit-logs', [AuditLogController::class, 'index']);
+        Route::get('/announcements', [AnnouncementController::class, 'index']);
+        Route::post('/announcements', [AnnouncementController::class, 'store']);
+        Route::get('/health', [SuperAdminHealthController::class, 'show']);
+        Route::get('/integrations', [IntegrationController::class, 'index']);
+        Route::post('/integrations/{name}/test', [IntegrationController::class, 'test']);
+        Route::get('/sessions', [SuperAdminSessionController::class, 'index']);
+        Route::delete('/sessions/{id}', [SuperAdminSessionController::class, 'destroy']);
         Route::patch('/users/{user}/role', [UserManagementController::class, 'updateRole']);
         Route::delete('/users/{user}', [UserManagementController::class, 'destroy']);
     });

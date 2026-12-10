@@ -7,6 +7,7 @@ use Laravel\Sanctum\HasApiTokens;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -30,6 +31,7 @@ class User extends Authenticatable
         'telegram_chat_id',
         'telegram_verify_token',
         'telegram_notifications_enabled',
+        'department_id',
     ];
 
     /**
@@ -40,6 +42,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'department_id',
     ];
 
     /**
@@ -64,6 +67,11 @@ class User extends Authenticatable
     public function docRequirements(): HasMany
     {
         return $this->hasMany(DocRequirement::class);
+    }
+
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
     }
 
     public function isSuperAdmin(): bool
