@@ -12,6 +12,7 @@ use App\Http\Controllers\FlowchartController;
 use App\Http\Controllers\IntegrationController;
 use App\Http\Controllers\SuperAdminDashboardController;
 use App\Http\Controllers\SuperAdminHealthController;
+use App\Http\Controllers\SuperAdminSecurityController;
 use App\Http\Controllers\SuperAdminSessionController;
 use App\Http\Controllers\TelegramController;
 use App\Http\Controllers\WeeklyActionPlanController;
@@ -32,8 +33,8 @@ Route::get('/public/stats', function () {
 });
 
 // 1. Public Routes (No authentication required)
-Route::post('/register', [AuthController::class, 'register']);
-Route::post('/login', [AuthController::class, 'login']);
+Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 
 // 🚨 TELEGRAM WEBHOOK: Must be public because Telegram's servers don't log in.
 Route::post('/telegram/{secret}/webhook', [TelegramController::class, 'handleWebhook']);
@@ -116,6 +117,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/integrations/{name}/test', [IntegrationController::class, 'test']);
         Route::get('/sessions', [SuperAdminSessionController::class, 'index']);
         Route::delete('/sessions/{id}', [SuperAdminSessionController::class, 'destroy']);
+        Route::get('/security', [SuperAdminSecurityController::class, 'index']);
+        Route::put('/security/settings', [SuperAdminSecurityController::class, 'updateSettings']);
         Route::patch('/users/{user}/role', [UserManagementController::class, 'updateRole']);
         Route::delete('/users/{user}', [UserManagementController::class, 'destroy']);
     });

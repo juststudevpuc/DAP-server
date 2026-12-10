@@ -37,3 +37,11 @@ Use **`PATCH`** because it means **Partial Update**.
 * **`POST`** creates a new row (Monday already exists, so you can't use this).
 * **`PUT`** replaces the entire row (If you don't send every single column, the missing ones might be overwritten and wiped out).
 * **`PATCH`** only updates the fields you send. If you only send `"train_completed": 2`, it changes that one number and leaves the rest of Monday's data perfectly safe.
+
+## Security Center
+
+The Super Admin Security Center records registrations, failed logins, unfamiliar successful sign-ins, and device metadata on Sanctum sessions. Login attempts are limited per account/IP and by the public login route. Super Admins can inspect security events and revoke individual sessions; password resets and account deletion revoke that user's sessions.
+
+Run `php artisan migrate` after deploying to create the security event table and add device metadata to Sanctum tokens. Telegram alerts are enabled by default and are sent synchronously by the API to Telegram chats linked to users whose current role is `admin` or `super_admin`. Configure `TELEGRAM_BOT_TOKEN` on the API server; raw chat IDs and token secrets are not returned by the Security Center endpoint. Super Admins can disable alerts in the dashboard.
+
+When the API runs behind a reverse proxy, set `TRUSTED_PROXIES` to its explicit IP addresses or CIDR ranges so recorded client IPs are accurate. Do not use `*`; wildcard proxy trust is rejected.

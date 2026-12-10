@@ -95,8 +95,13 @@ class UserManagementController extends Controller
                 $request,
                 "Deleted user {$lockedUser->name}.",
                 $lockedUser,
-                ['email' => $lockedUser->email, 'role' => $lockedUser->role],
+                [
+                    'email' => $lockedUser->email,
+                    'role' => $lockedUser->role,
+                    'revoked_sessions' => $lockedUser->tokens()->count(),
+                ],
             );
+            $lockedUser->tokens()->delete();
             $lockedUser->delete();
 
             return true;
@@ -131,11 +136,13 @@ class UserManagementController extends Controller
             $user->update([
                 'password' => Hash::make($validated['password']),
             ]);
+            $revokedSessions = $user->tokens()->delete();
             AuditLogger::log(
                 'user.password_reset',
                 $request,
                 "Reset password for {$user->name}.",
                 $user,
+                ['revoked_sessions' => $revokedSessions],
             );
         });
 
