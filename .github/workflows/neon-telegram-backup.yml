@@ -45,6 +45,8 @@ jobs:
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
           BACKUP_ENV: dev
           BACKUP_UPLOAD_ENABLED: 'true'
+          BACKUP_AI_ENABLED: ${{ vars.BACKUP_AI_ENABLED }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           pg_dump --version
           bash scripts/backup_to_telegram.sh

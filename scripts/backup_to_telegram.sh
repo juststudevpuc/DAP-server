@@ -1179,6 +1179,49 @@ Automated by DAP Backup Agent
 EOF
 )"
 
+generate_backup_summary() {
+    local prompt payload
+
+    prompt="Write one plain-text sentence under 140 characters about this backup. Use only these facts: archive contains $TABLE_COUNT tables, encrypted size is $UPLOAD_SIZE_MB MB, dump took $BACKUP_DURATION seconds. Do not claim it was delivered."
+
+    payload="$(jq -n --arg prompt "$prompt" \
+        '{contents: [{parts: [{text: $prompt}]}], generationConfig: {maxOutputTokens: 256}}')" ||
+        return 1
+
+    printf 'x-goog-api-key: %s\n' "$GEMINI_API_KEY" |
+        MSYS2_ARG_CONV_EXCL='*' "$CURL_BIN" --disable --silent --fail \
+            --connect-timeout 3 --max-time 8 \
+            --header @- --header 'Content-Type: application/json' \
+            --data-binary "$payload" \
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent' |
+        jq -er '
+            .candidates[0]
+            | select(.finishReason == "STOP")
+            | [.content.parts[]? | select(.thought != true) | .text // empty]
+            | join(" ")
+            | gsub("[[:space:]]+"; " ")
+            | sub("^ "; "")
+            | sub(" $"; "")
+            | select(length > 0 and length <= 140)
+        '
+}
+
+if [[ "${BACKUP_AI_ENABLED:-false}" == "true" ]]; then
+    if [[ -n "${GEMINI_API_KEY:-}" ]] &&
+       GEMINI_SUMMARY="$(generate_backup_summary 2>/dev/null)"; then
+        CAPTION_WITH_SUMMARY="$TELEGRAM_CAPTION"$'\n\n'"AI summary: $GEMINI_SUMMARY"
+
+        if (( $(printf '%s' "$CAPTION_WITH_SUMMARY" | wc -c) <= 1024 )); then
+            TELEGRAM_CAPTION="$CAPTION_WITH_SUMMARY"
+            log_success "Gemini summary added to caption"
+        else
+            log_info "Gemini summary exceeds caption limit. Using standard caption."
+        fi
+    else
+        log_info "Gemini summary unavailable. Using standard caption."
+    fi
+fi
+
 # Conservative caption length check in bytes
 CAPTION_BYTES="$(
     printf '%s' "$TELEGRAM_CAPTION" |
