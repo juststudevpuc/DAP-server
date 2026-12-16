@@ -643,7 +643,32 @@ if ! DB_VERSION="$(
         -c "SHOW server_version;" \
         2>"$WORK_DIR/psql.log"
 )"; then
-    log_error "Unable to connect to Neon database"
+    # Report a fixed diagnostic so runner logs and Telegram alerts never include
+    # raw PostgreSQL errors, which can contain connection details.
+    connection_error="$(<"$WORK_DIR/psql.log")"
+    case "${connection_error,,}" in
+        *'password authentication failed'*|*'no password supplied'*)
+            log_error "Neon authentication failed. Check the database role and password in NEON_DATABASE_URL."
+            ;;
+        *'invalid percent-encoded token'*|*'invalid connection option'*|*'invalid uri query parameter'*)
+            log_error "The Neon connection URL has an invalid option or encoding. Copy a fresh direct URL from Neon."
+            ;;
+        *'ssl'*|*'tls'*|*'channel binding'*|*'certificate'*)
+            log_error "Neon TLS or channel binding failed. Check the connection options in the direct Neon URL."
+            ;;
+        *'ip address is not allowed'*|*'not in the ip allowlist'*)
+            log_error "Neon denied this runner's network address. Check the Neon project's network access rules."
+            ;;
+        *'could not translate host name'*|*'timeout expired'*|*'timed out'*|*'connection refused'*|*'network is unreachable'*)
+            log_error "The runner could not reach Neon. Check the endpoint hostname and runner network access."
+            ;;
+        *'database "'*'" does not exist'*|*'role "'*'" does not exist'*)
+            log_error "Neon rejected the database or role. Check that the direct URL uses the intended branch, database, and role."
+            ;;
+        *)
+            log_error "Unable to connect to Neon database. PostgreSQL did not return a recognized connection error."
+            ;;
+    esac
     exit 1
 fi
 
