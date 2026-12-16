@@ -3,7 +3,7 @@ name: Neon Telegram Backup
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '59 23 * * *'
       timezone: 'Asia/Bangkok'
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-client-18 jq openssl
           echo '/usr/lib/postgresql/18/bin' >> "$GITHUB_PATH"
-
+          
       - name: Create and deliver encrypted backup
         shell: bash
         env:
