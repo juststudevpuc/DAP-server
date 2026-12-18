@@ -68,7 +68,7 @@ class AiAnalyzeLlmClient
                             'generationConfig' => [
                                 'responseMimeType' => 'application/json',
                                 'responseSchema' => $this->responseSchema($mode),
-                                'temperature' => 0.1,
+                                'temperature' => $mode === AiAnalyzeOutputValidator::MODE_DISCUSS ? 0.4 : 0.1,
                             ],
                         ]);
                 } catch (ConnectionException $exception) {
@@ -211,6 +211,77 @@ class AiAnalyzeLlmClient
      */
     private function responseSchema(string $mode): array
     {
+        if ($mode === AiAnalyzeOutputValidator::MODE_DISCUSS) {
+            return [
+                'type' => 'OBJECT',
+                'properties' => [
+                    'status' => ['type' => 'STRING', 'enum' => ['ok', 'out_of_scope']],
+                    'message' => ['type' => 'STRING'],
+                    'answer' => ['type' => 'STRING'],
+                    'summary' => ['type' => 'STRING'],
+                    'clarifications' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                    'knowledge_ids' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                ],
+                'required' => ['status'],
+            ];
+        }
+
+        if ($mode === AiAnalyzeOutputValidator::MODE_REQUIREMENT) {
+            return [
+                'type' => 'OBJECT',
+                'properties' => [
+                    'status' => ['type' => 'STRING', 'enum' => ['ok', 'out_of_scope']],
+                    'message' => ['type' => 'STRING'],
+                    'summary' => ['type' => 'STRING'],
+                    'requirement' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'title' => ['type' => 'STRING'],
+                            'background' => ['type' => 'STRING'],
+                            'objective' => ['type' => 'STRING'],
+                            'scope' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'functional_requirements' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'non_functional_requirements' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'acceptance_criteria' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'assumptions' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'open_questions' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                            'priority' => [
+                                'type' => 'STRING',
+                                'enum' => ['low', 'medium', 'high', 'critical'],
+                            ],
+                            'knowledge_ids' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                        ],
+                        'required' => [
+                            'title',
+                            'background',
+                            'objective',
+                            'scope',
+                            'functional_requirements',
+                            'non_functional_requirements',
+                            'acceptance_criteria',
+                            'assumptions',
+                            'open_questions',
+                            'priority',
+                            'knowledge_ids',
+                        ],
+                    ],
+                    'next_actions' => [
+                        'type' => 'ARRAY',
+                        'items' => [
+                            'type' => 'OBJECT',
+                            'properties' => [
+                                'label' => ['type' => 'STRING'],
+                                'follow_up_prompt' => ['type' => 'STRING'],
+                            ],
+                            'required' => ['label', 'follow_up_prompt'],
+                        ],
+                    ],
+                    'text' => ['type' => 'STRING'],
+                ],
+                'required' => ['status'],
+            ];
+        }
+
         if ($mode === AiAnalyzeOutputValidator::MODE_GENERATE) {
             return [
                 'type' => 'OBJECT',

@@ -51,7 +51,7 @@ return [
     ],
 
     'ai_analyze' => [
-        'default_mode' => env('AI_ANALYZE_DEFAULT_MODE', 'analyze_required'),
+        'default_mode' => env('AI_ANALYZE_DEFAULT_MODE', 'discuss'),
         'retrieval_confidence_threshold' => (float) env('AI_ANALYZE_CONFIDENCE_THRESHOLD', 0.25),
         'max_policy_chunks' => (int) env('AI_ANALYZE_MAX_POLICY_CHUNKS', 8),
         'max_files' => (int) env('AI_ANALYZE_MAX_FILES', 5),

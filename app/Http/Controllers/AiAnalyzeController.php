@@ -47,7 +47,7 @@ class AiAnalyzeController extends Controller
     public function history(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'project_id' => ['sometimes', 'integer'],
+            'project_id' => ['sometimes', 'nullable', 'integer', 'exists:projects,id'],
         ]);
 
         $query = AiSession::query()
@@ -113,8 +113,8 @@ class AiAnalyzeController extends Controller
     public function analyze(Request $request, AiAnalyzeService $service): JsonResponse
     {
         $validated = $request->validate(array_merge([
-            'project_id' => ['required', 'integer'],
-            'requirement' => ['required', 'string', 'min:5', 'max:20000'],
+            'project_id' => ['sometimes', 'nullable', 'integer', 'exists:projects,id'],
+            'requirement' => ['required', 'string', 'min:1', 'max:20000'],
             'mode' => ['sometimes', 'string', Rule::in(AiAnalyzeOutputValidator::MODES)],
         ], $this->fileRules()));
 

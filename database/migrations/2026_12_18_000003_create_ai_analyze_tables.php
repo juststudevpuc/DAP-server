@@ -11,8 +11,8 @@ return new class extends Migration
         Schema::create('ai_sessions', function (Blueprint $table) {
             $table->id();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
-            $table->foreignId('project_id')->constrained()->cascadeOnDelete();
-            $table->string('mode', 40)->default('analyze_required');
+            $table->foreignId('project_id')->nullable()->constrained()->nullOnDelete();
+            $table->string('mode', 40)->default('discuss');
             $table->string('status', 40)->default('ok');
             $table->string('title')->nullable();
             $table->decimal('retrieval_confidence', 5, 4)->nullable();

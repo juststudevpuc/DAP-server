@@ -6,21 +6,32 @@ use App\Exceptions\AiAnalyzeException;
 
 class AiAnalyzeOutputValidator
 {
+    public const MODE_DISCUSS = 'discuss';
+
     public const MODE_ANALYZE = 'analyze_required';
+
+    public const MODE_REQUIREMENT = 'generate_requirement';
 
     public const MODE_GENERATE = 'generate_prompt';
 
-    public const MODES = [self::MODE_ANALYZE, self::MODE_GENERATE];
+    public const MODES = [
+        self::MODE_DISCUSS,
+        self::MODE_ANALYZE,
+        self::MODE_REQUIREMENT,
+        self::MODE_GENERATE,
+    ];
 
     private const SEVERITIES = ['critical', 'high', 'medium', 'low'];
+
+    private const PRIORITIES = ['low', 'medium', 'high', 'critical'];
 
     /**
      * Strictly validate and normalize the decoded LLM output.
      *
-     * @param  array<int, string>  $allowedPolicyIds
+     * @param  array<int, string>  $allowedKnowledgeIds
      * @return array<string, mixed>
      */
-    public function validate(string $mode, mixed $data, array $allowedPolicyIds = []): array
+    public function validate(string $mode, mixed $data, array $allowedKnowledgeIds = []): array
     {
         if (! is_array($data) || array_is_list($data)) {
             $this->fail();
@@ -40,11 +51,155 @@ class AiAnalyzeOutputValidator
             $this->fail();
         }
 
-        if ($mode === self::MODE_GENERATE) {
-            return $this->validateGeneratePrompt($data, $allowedPolicyIds);
+        return match ($mode) {
+            self::MODE_DISCUSS => $this->validateDiscuss($data, $allowedKnowledgeIds),
+            self::MODE_REQUIREMENT => $this->validateRequirement($data, $allowedKnowledgeIds),
+            self::MODE_GENERATE => $this->validateGeneratePrompt($data, $allowedKnowledgeIds),
+            default => $this->validateAnalyzeReport($data, $allowedKnowledgeIds),
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<int, string>  $allowedKnowledgeIds
+     * @return array<string, mixed>
+     */
+    private function validateDiscuss(array $data, array $allowedKnowledgeIds): array
+    {
+        $this->assertKeys(
+            $data,
+            ['status', 'answer'],
+            ['status', 'answer', 'summary', 'clarifications', 'knowledge_ids'],
+        );
+
+        $this->assertNonEmptyString($data['answer']);
+
+        $result = [
+            'status' => 'ok',
+            'answer' => $data['answer'],
+            'clarifications' => [],
+            'knowledge_ids' => [],
+        ];
+
+        if (array_key_exists('summary', $data)) {
+            $this->assertNonEmptyString($data['summary']);
+            $result['summary'] = $data['summary'];
         }
 
-        return $this->validateAnalyzeReport($data, $allowedPolicyIds);
+        if (array_key_exists('clarifications', $data)) {
+            $this->assertStringList($data['clarifications'], nonEmpty: false);
+            $result['clarifications'] = array_values($data['clarifications']);
+        }
+
+        if (array_key_exists('knowledge_ids', $data)) {
+            $this->assertKnowledgeIds($data['knowledge_ids'], $allowedKnowledgeIds);
+            $result['knowledge_ids'] = array_values($data['knowledge_ids']);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<int, string>  $allowedKnowledgeIds
+     * @return array<string, mixed>
+     */
+    private function validateRequirement(array $data, array $allowedKnowledgeIds): array
+    {
+        $this->assertKeys(
+            $data,
+            ['status', 'summary', 'requirement', 'next_actions', 'text'],
+            ['status', 'summary', 'requirement', 'next_actions', 'text'],
+        );
+
+        $this->assertNonEmptyString($data['summary']);
+        $this->assertNonEmptyString($data['text']);
+        $this->assertList($data['next_actions']);
+
+        $requirement = $data['requirement'] ?? null;
+        if (! is_array($requirement) || array_is_list($requirement)) {
+            $this->fail();
+        }
+
+        $this->assertKeys(
+            $requirement,
+            [
+                'title',
+                'background',
+                'objective',
+                'scope',
+                'functional_requirements',
+                'non_functional_requirements',
+                'acceptance_criteria',
+                'assumptions',
+                'open_questions',
+                'priority',
+                'knowledge_ids',
+            ],
+            [
+                'title',
+                'background',
+                'objective',
+                'scope',
+                'functional_requirements',
+                'non_functional_requirements',
+                'acceptance_criteria',
+                'assumptions',
+                'open_questions',
+                'priority',
+                'knowledge_ids',
+            ],
+        );
+
+        $this->assertNonEmptyString($requirement['title']);
+        $this->assertNonEmptyString($requirement['background']);
+        $this->assertNonEmptyString($requirement['objective']);
+        $this->assertStringList($requirement['scope'], nonEmpty: true);
+        $this->assertStringList($requirement['functional_requirements'], nonEmpty: true);
+        $this->assertStringList($requirement['non_functional_requirements'], nonEmpty: false);
+        $this->assertStringList($requirement['acceptance_criteria'], nonEmpty: true);
+        $this->assertStringList($requirement['assumptions'], nonEmpty: false);
+        $this->assertStringList($requirement['open_questions'], nonEmpty: false);
+
+        if (! is_string($requirement['priority']) || ! in_array($requirement['priority'], self::PRIORITIES, true)) {
+            $this->fail();
+        }
+
+        $this->assertKnowledgeIds($requirement['knowledge_ids'], $allowedKnowledgeIds);
+
+        $nextActions = [];
+        foreach ($data['next_actions'] as $action) {
+            if (! is_array($action) || array_is_list($action)) {
+                $this->fail();
+            }
+            $this->assertKeys($action, ['label', 'follow_up_prompt'], ['label', 'follow_up_prompt']);
+            $this->assertNonEmptyString($action['label']);
+            $this->assertNonEmptyString($action['follow_up_prompt']);
+            $nextActions[] = [
+                'label' => $action['label'],
+                'follow_up_prompt' => $action['follow_up_prompt'],
+            ];
+        }
+
+        return [
+            'status' => 'ok',
+            'summary' => $data['summary'],
+            'requirement' => [
+                'title' => $requirement['title'],
+                'background' => $requirement['background'],
+                'objective' => $requirement['objective'],
+                'scope' => array_values($requirement['scope']),
+                'functional_requirements' => array_values($requirement['functional_requirements']),
+                'non_functional_requirements' => array_values($requirement['non_functional_requirements']),
+                'acceptance_criteria' => array_values($requirement['acceptance_criteria']),
+                'assumptions' => array_values($requirement['assumptions']),
+                'open_questions' => array_values($requirement['open_questions']),
+                'priority' => $requirement['priority'],
+                'knowledge_ids' => array_values($requirement['knowledge_ids']),
+            ],
+            'next_actions' => $nextActions,
+            'text' => $data['text'],
+        ];
     }
 
     /**
@@ -242,6 +397,25 @@ class AiAnalyzeOutputValidator
                 $this->fail();
             }
             if (! in_array($policyId, $allowedPolicyIds, true)) {
+                $this->fail();
+            }
+        }
+    }
+
+    /**
+     * @param  array<int, string>  $allowedKnowledgeIds
+     */
+    private function assertKnowledgeIds(mixed $value, array $allowedKnowledgeIds): void
+    {
+        if (! is_array($value) || ! array_is_list($value)) {
+            $this->fail();
+        }
+
+        foreach ($value as $knowledgeId) {
+            if (! is_string($knowledgeId) || trim($knowledgeId) === '') {
+                $this->fail();
+            }
+            if (! in_array($knowledgeId, $allowedKnowledgeIds, true)) {
                 $this->fail();
             }
         }

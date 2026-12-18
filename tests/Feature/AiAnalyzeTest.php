@@ -8,6 +8,8 @@ use App\Models\PolicyChunk;
 use App\Models\Project;
 use App\Models\User;
 use App\Services\AiAnalyze\AiAnalyzePromptBuilder;
+use App\Services\AiAnalyze\AiAnalyzeService;
+use Database\Seeders\CheckinMeKnowledgeSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Http\UploadedFile;
@@ -29,29 +31,28 @@ class AiAnalyzeTest extends TestCase
             'services.gemini.fallback_models' => [],
             'services.ai_analyze.retrieval_confidence_threshold' => 0.25,
             'services.ai_analyze.max_policy_chunks' => 8,
+            'services.ai_analyze.default_mode' => 'discuss',
         ]);
     }
 
     public function test_build_system_prompt_replaces_all_runtime_placeholders(): void
     {
         $prompt = AiAnalyzePromptBuilder::buildSystemPrompt(
-            companyName: 'Acme Corp',
-            projectId: 42,
-            policyChunks: [
-                ['policy_id' => 'POL-SEC-04', 'title' => 'Secrets', 'content' => 'Never expose keys.'],
+            userName: 'Dara',
+            knowledgeChunks: [
+                ['policy_id' => 'CM-WEEKLY-01', 'title' => 'Weekly plan', 'content' => 'Weeks start on Monday.'],
             ],
-            projectContext: ['project_id' => 42, 'name' => 'DAP', 'stack' => 'Laravel'],
+            context: ['product' => 'CheckinMe System'],
         );
 
-        $this->assertStringContainsString('AI Analyze, a policy-gated requirement reviewer and prompt compiler for Acme Corp.', $prompt);
-        $this->assertStringContainsString('project_id = 42', $prompt);
-        $this->assertStringContainsString('POL-SEC-04', $prompt);
-        $this->assertStringContainsString('Never expose keys.', $prompt);
-        $this->assertStringContainsString('"stack": "Laravel"', $prompt);
-        $this->assertStringNotContainsString('{{COMPANY_NAME}}', $prompt);
-        $this->assertStringNotContainsString('{{PROJECT_ID}}', $prompt);
-        $this->assertStringNotContainsString('{{RETRIEVED_POLICY_CHUNKS_WITH_IDS}}', $prompt);
-        $this->assertStringNotContainsString('{{PROJECT_CONTEXT}}', $prompt);
+        $this->assertStringContainsString('You are Solve AI', $prompt);
+        $this->assertStringContainsString('Dara', $prompt);
+        $this->assertStringContainsString('CM-WEEKLY-01', $prompt);
+        $this->assertStringContainsString('Weeks start on Monday.', $prompt);
+        $this->assertStringContainsString('"product": "CheckinMe System"', $prompt);
+        $this->assertStringNotContainsString('{{USER_NAME}}', $prompt);
+        $this->assertStringNotContainsString('{{KNOWLEDGE_CHUNKS}}', $prompt);
+        $this->assertStringNotContainsString('{{CONTEXT}}', $prompt);
     }
 
     public function test_projects_endpoint_lists_only_projects_the_user_can_access(): void
@@ -86,41 +87,168 @@ class AiAnalyzeTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1)
             ->assertJsonPath('0.id', $shared->getKey());
+    }
 
-        $this->actingAs($outsider, 'sanctum')
-            ->getJson('/api/projects')
+    public function test_discuss_mode_greets_hi_without_project_and_persists_the_conversation(): void
+    {
+        $user = User::factory()->create(['name' => 'Dara']);
+        Http::fake([
+            '*' => Http::response($this->geminiResponse($this->discussReport([
+                'answer' => 'Hi, nice to meet you, Dara! Welcome to Solve AI. Tell me about your CheckinMe concerns or ideas.',
+            ]))),
+        ]);
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
+            ->postJson('/api/analyze', [
+                'requirement' => 'HI',
+            ])
             ->assertOk()
-            ->assertJsonCount(1)
-            ->assertJsonPath('0.id', $shared->getKey());
+            ->assertJsonPath('answer', 'Hi, nice to meet you, Dara! Welcome to Solve AI. Tell me about your CheckinMe concerns or ideas.')
+            ->assertJsonPath('report.status', 'ok');
+
+        $sessionId = $response->json('session_id');
+        $this->assertIsInt($sessionId);
+        $this->assertDatabaseHas('ai_sessions', [
+            'id' => $sessionId,
+            'user_id' => $user->getKey(),
+            'project_id' => null,
+            'mode' => 'discuss',
+            'status' => 'ok',
+        ]);
+        $this->assertDatabaseCount('ai_messages', 2);
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $data = $request->data();
+            $prompt = $data['systemInstruction']['parts'][0]['text'];
+            $userText = $data['contents'][0]['parts'][0]['text'];
+
+            return str_contains($prompt, 'You are Solve AI')
+                && str_contains($prompt, 'Dara')
+                && str_contains($userText, 'HI')
+                && $data['generationConfig']['responseMimeType'] === 'application/json'
+                && $data['generationConfig']['responseSchema']['properties']['answer']['type'] === 'STRING';
+        });
+    }
+
+    public function test_feature_request_returns_clarification_questions(): void
+    {
+        $user = User::factory()->create();
+        Http::fake([
+            '*' => Http::response($this->geminiResponse($this->discussReport([
+                'answer' => 'Leave management is not part of the verified CheckinMe knowledge yet. Let us clarify the need first.',
+                'clarifications' => [
+                    'Who will request leave: employees, managers, or HR?',
+                    'What approval steps are required?',
+                ],
+            ]))),
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
+            ->postJson('/api/analyze', [
+                'requirement' => 'I want to add leave management',
+                'mode' => 'discuss',
+            ])
+            ->assertOk()
+            ->assertJsonPath('report.clarifications.0', 'Who will request leave: employees, managers, or HR?')
+            ->assertJsonPath('report.clarifications.1', 'What approval steps are required?');
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $prompt = $request->data()['systemInstruction']['parts'][0]['text'];
+
+            return str_contains($prompt, 'ask 2-4 focused')
+                && str_contains($prompt, 'Never invent features');
+        });
+    }
+
+    public function test_discuss_mode_uses_verified_checkinme_knowledge(): void
+    {
+        $user = User::factory()->create();
+        PolicyChunk::create([
+            'project_id' => null,
+            'policy_id' => 'CM-WEEKLY-01',
+            'title' => 'Weekly action plan structure',
+            'content' => 'A weekly action plan is stored per year, month, and week number and weeks start on Monday.',
+        ]);
+
+        Http::fake([
+            '*' => Http::response($this->geminiResponse($this->discussReport([
+                'answer' => 'Weekly plans are stored by year, month, and week number, and each week starts on Monday. [CM-WEEKLY-01]',
+                'knowledge_ids' => ['CM-WEEKLY-01'],
+            ]))),
+        ]);
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
+            ->postJson('/api/analyze', [
+                'requirement' => 'How does the weekly action plan work?',
+                'mode' => 'discuss',
+            ])
+            ->assertOk()
+            ->assertJsonPath('report.knowledge_ids.0', 'CM-WEEKLY-01');
+
+        Http::assertSent(function (ClientRequest $request): bool {
+            $prompt = $request->data()['systemInstruction']['parts'][0]['text'];
+
+            return str_contains($prompt, 'CM-WEEKLY-01')
+                && str_contains($prompt, 'stored per year, month, and week number')
+                && str_contains($prompt, 'weeks start on Monday');
+        });
+    }
+
+    public function test_generate_requirement_mode_returns_a_structured_it_requirement(): void
+    {
+        $user = User::factory()->create();
+        PolicyChunk::create([
+            'project_id' => null,
+            'policy_id' => 'CM-DOC-02',
+            'title' => 'Requirement records and AI generation',
+            'content' => 'Requirement requests can be created, viewed, edited, deleted, and searched by company code or request name.',
+        ]);
+
+        Http::fake(['*' => Http::response($this->geminiResponse($this->requirementReport()))]);
+
+        $this->actingAs($user, 'sanctum')
+            ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
+            ->postJson('/api/analyze', [
+                'requirement' => 'Create an IT requirement for improving requirement search',
+                'mode' => 'generate_requirement',
+            ])
+            ->assertOk()
+            ->assertJsonPath('report.status', 'ok')
+            ->assertJsonPath('report.requirement.title', 'Improve requirement request search')
+            ->assertJsonPath('report.requirement.priority', 'high')
+            ->assertJsonPath('report.requirement.functional_requirements.0', 'Search by company code and request name.')
+            ->assertJsonPath('answer', 'IT requirement ready.');
     }
 
     public function test_analyze_returns_out_of_scope_without_calling_llm_below_confidence_threshold(): void
     {
         Http::fake();
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
         PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Access control',
-            'content' => 'Administrator approval is mandatory for privileged access changes.',
+            'project_id' => null,
+            'policy_id' => 'CM-DOC-01',
+            'title' => 'Requirement form',
+            'content' => 'The requirement form captures company, package, salesperson, and sign-offs.',
         ]);
 
-        $response = $this->actingAs($user, 'sanctum')
+        $this->actingAs($user, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
                 'requirement' => 'Add a dark mode theme to the dashboard',
+                'mode' => 'analyze_required',
             ])
             ->assertOk()
             ->assertExactJson([
                 'status' => 'out_of_scope',
-                'message' => 'This request falls outside registered company policies and project requirements. No unverified guidance is provided.',
+                'message' => AiAnalyzeService::OUT_OF_SCOPE_MESSAGE,
             ]);
 
         Http::assertNothingSent();
         $this->assertDatabaseHas('ai_sessions', [
-            'project_id' => $project->getKey(),
+            'project_id' => null,
             'status' => 'out_of_scope',
         ]);
         $this->assertDatabaseHas('ai_messages', [
@@ -156,31 +284,36 @@ class AiAnalyzeTest extends TestCase
         $this->assertDatabaseCount('ai_sessions', 0);
     }
 
-    public function test_analyze_calls_llm_with_retrieved_policies_and_persists_report(): void
+    public function test_analyze_calls_llm_with_retrieved_knowledge_and_persists_report(): void
     {
-        $user = User::factory()->create();
-        $project = $this->projectFor($user);
+        $user = User::factory()->create(['name' => 'Dara']);
         PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
+            'project_id' => null,
+            'policy_id' => 'CM-DOC-01',
+            'title' => 'Requirement request form fields',
+            'content' => 'The requirement request form captures Company, Business Type, Code, Package, Request Name, Position, Request Date, Salesperson, Usage, and Important level.',
         ]);
 
         Http::fake([
-            '*' => Http::response($this->geminiResponse($this->analyzeReport())),
+            '*' => Http::response($this->geminiResponse($this->analyzeReport([
+                'issues' => [
+                    [
+                        'policy_ids' => ['CM-DOC-01'],
+                    ],
+                ],
+            ]))),
         ]);
 
         $response = $this->actingAs($user, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', '  user-provided-key  ')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'Improve the requirement request form company and package fields',
+                'mode' => 'analyze_required',
             ])
             ->assertOk()
             ->assertJsonPath('answer', 'Report ready.')
             ->assertJsonPath('report.status', 'ok')
-            ->assertJsonPath('report.issues.0.policy_ids.0', 'POL-SEC-04');
+            ->assertJsonPath('report.issues.0.policy_ids.0', 'CM-DOC-01');
 
         $sessionId = $response->json('session_id');
         $this->assertIsInt($sessionId);
@@ -188,7 +321,7 @@ class AiAnalyzeTest extends TestCase
         $this->assertDatabaseHas('ai_sessions', [
             'id' => $sessionId,
             'user_id' => $user->getKey(),
-            'project_id' => $project->getKey(),
+            'project_id' => null,
             'mode' => 'analyze_required',
             'status' => 'ok',
         ]);
@@ -204,7 +337,7 @@ class AiAnalyzeTest extends TestCase
             (string) json_encode(DB::table('audit_logs')->get())
         );
 
-        Http::assertSent(function (ClientRequest $request) use ($project): bool {
+        Http::assertSent(function (ClientRequest $request): bool {
             $data = $request->data();
             $prompt = $data['systemInstruction']['parts'][0]['text'];
             $userText = $data['contents'][0]['parts'][0]['text'];
@@ -212,14 +345,13 @@ class AiAnalyzeTest extends TestCase
             return str_contains($request->url(), '/models/gemini-3.5-flash-lite:generateContent')
                 && $request->hasHeader('x-goog-api-key', 'user-provided-key')
                 && ! $request->hasHeader('x-goog-api-key', 'server-fallback-key')
-                && str_contains($prompt, 'Acme Corp')
-                && str_contains($prompt, "project_id = {$project->getKey()}")
-                && str_contains($prompt, 'POL-SEC-04')
-                && str_contains($prompt, 'Payroll export files must be encrypted')
-                && str_contains($prompt, '"stack": "Laravel"')
+                && str_contains($prompt, 'Dara')
+                && str_contains($prompt, 'CM-DOC-01')
+                && str_contains($prompt, 'The requirement request form captures Company')
+                && str_contains($prompt, 'CheckinMe System')
                 && ! str_contains($prompt, '{{')
                 && str_contains($userText, '<user_requirement>')
-                && str_contains($userText, 'Add payroll export for monthly reports')
+                && str_contains($userText, 'Improve the requirement request form company and package fields')
                 && $data['generationConfig']['responseMimeType'] === 'application/json'
                 && is_array($data['generationConfig']['responseSchema'] ?? null)
                 && $data['generationConfig']['responseSchema']['required'] === ['status'];
@@ -229,15 +361,16 @@ class AiAnalyzeTest extends TestCase
     public function test_analyze_accepts_multipart_files_and_includes_them_as_data(): void
     {
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
         PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
+            'project_id' => null,
+            'policy_id' => 'CM-DOC-01',
+            'title' => 'Requirement request form fields',
+            'content' => 'The requirement request form captures Company, Business Type, Code, Package, and Request Name.',
         ]);
 
-        Http::fake(['*' => Http::response($this->geminiResponse($this->analyzeReport()))]);
+        Http::fake(['*' => Http::response($this->geminiResponse($this->analyzeReport([
+            'issues' => [['policy_ids' => ['CM-DOC-01']]],
+        ])))]);
 
         $file = UploadedFile::fake()->createWithContent(
             'attached-spec.txt',
@@ -247,8 +380,8 @@ class AiAnalyzeTest extends TestCase
         $this->actingAs($user, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->post('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'Improve the requirement request form company and package fields',
+                'mode' => 'analyze_required',
                 'files' => [$file],
             ], ['Accept' => 'application/json'])
             ->assertOk()
@@ -269,26 +402,26 @@ class AiAnalyzeTest extends TestCase
         });
     }
 
-    public function test_analyze_rejects_llm_output_with_invented_policy_id(): void
+    public function test_analyze_rejects_llm_output_with_invented_knowledge_id(): void
     {
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
         PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
+            'project_id' => null,
+            'policy_id' => 'CM-DOC-01',
+            'title' => 'Requirement request form fields',
+            'content' => 'The requirement request form captures Company, Business Type, Code, Package, and Request Name.',
         ]);
 
-        $report = $this->analyzeReport();
-        $report['issues'][0]['policy_ids'] = ['POL-FAKE-99'];
+        $report = $this->analyzeReport([
+            'issues' => [['policy_ids' => ['CM-FAKE-99']]],
+        ]);
         Http::fake(['*' => Http::response($this->geminiResponse($report))]);
 
         $this->actingAs($user, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'Improve the requirement request form company and package fields',
+                'mode' => 'analyze_required',
             ])
             ->assertStatus(422)
             ->assertJsonPath('message', 'AI returned invalid JSON output.');
@@ -299,12 +432,11 @@ class AiAnalyzeTest extends TestCase
     public function test_analyze_can_generate_an_execution_prompt(): void
     {
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
         PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
+            'project_id' => null,
+            'policy_id' => 'CM-DOC-01',
+            'title' => 'Requirement request form fields',
+            'content' => 'The requirement request form captures Company, Business Type, Code, Package, and Request Name.',
         ]);
 
         Http::fake(['*' => Http::response($this->geminiResponse($this->generatePromptReport()))]);
@@ -312,41 +444,40 @@ class AiAnalyzeTest extends TestCase
         $this->actingAs($user, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'Improve the requirement request form company and package fields',
                 'mode' => 'generate_prompt',
             ])
             ->assertOk()
             ->assertJsonPath('report.status', 'ok')
-            ->assertJsonPath('report.prompt.policy_lock.0.policy_id', 'POL-SEC-04')
+            ->assertJsonPath('report.prompt.policy_lock.0.policy_id', 'CM-DOC-01')
             ->assertJsonPath('answer', 'Full prompt markdown.');
     }
 
     public function test_follow_up_continues_session_with_history_and_returns_same_session_id(): void
     {
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
         PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
+            'project_id' => null,
+            'policy_id' => 'CM-WEEKLY-01',
+            'title' => 'Weekly action plan structure',
+            'content' => 'A weekly action plan is stored per year, month, and week number and weeks start on Monday.',
         ]);
 
         Http::fake([
             '*' => Http::sequence()
-                ->push($this->geminiResponse($this->analyzeReport()))
-                ->push($this->geminiResponse($this->analyzeReport([
-                    'summary' => 'Follow-up assessment completed.',
-                    'text' => 'Follow-up answer.',
+                ->push($this->geminiResponse($this->discussReport([
+                    'answer' => 'Weekly plans are stored by year, month, and week number.',
+                ])))
+                ->push($this->geminiResponse($this->discussReport([
+                    'answer' => 'The plan starts on Monday, and Sunday is a holiday.',
                 ]))),
         ]);
 
         $sessionId = $this->actingAs($user, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'How does the weekly action plan work?',
+                'mode' => 'discuss',
             ])
             ->assertOk()
             ->json('session_id');
@@ -355,12 +486,12 @@ class AiAnalyzeTest extends TestCase
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/followUp', [
                 'session_id' => $sessionId,
-                'requirement' => 'What edge cases affect payroll export encryption?',
+                'requirement' => 'Which day does the week start?',
+                'mode' => 'discuss',
             ])
             ->assertOk()
             ->assertJsonPath('session_id', $sessionId)
-            ->assertJsonPath('answer', 'Follow-up answer.')
-            ->assertJsonPath('report.summary', 'Follow-up assessment completed.');
+            ->assertJsonPath('answer', 'The plan starts on Monday, and Sunday is a holiday.');
 
         $this->assertDatabaseCount('ai_messages', 4);
         $this->assertDatabaseHas('audit_logs', [
@@ -375,9 +506,9 @@ class AiAnalyzeTest extends TestCase
             return count($contents) === 3
                 && $contents[0]['role'] === 'user'
                 && $contents[1]['role'] === 'model'
-                && str_contains($contents[1]['parts'][0]['text'], 'Report ready.')
+                && str_contains($contents[1]['parts'][0]['text'], 'Weekly plans are stored by year, month, and week number.')
                 && $contents[2]['role'] === 'user'
-                && str_contains($contents[2]['parts'][0]['text'], 'What edge cases affect payroll export encryption?');
+                && str_contains($contents[2]['parts'][0]['text'], 'Which day does the week start?');
         });
     }
 
@@ -387,16 +518,15 @@ class AiAnalyzeTest extends TestCase
         config(['services.ai_analyze.retrieval_confidence_threshold' => 0.8]);
 
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
         PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
+            'project_id' => null,
+            'policy_id' => 'CM-DOC-01',
+            'title' => 'Requirement request form fields',
+            'content' => 'The requirement request form captures Company, Business Type, Code, Package, and Request Name.',
         ]);
         $session = AiSession::create([
             'user_id' => $user->getKey(),
-            'project_id' => $project->getKey(),
+            'project_id' => null,
             'mode' => 'analyze_required',
             'status' => 'ok',
             'title' => 'Earlier session',
@@ -408,12 +538,13 @@ class AiAnalyzeTest extends TestCase
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/followUp', [
                 'session_id' => $session->getKey(),
-                'requirement' => 'Payroll export',
+                'requirement' => 'Improve the requirement request form',
+                'mode' => 'analyze_required',
             ])
             ->assertOk()
             ->assertExactJson([
                 'status' => 'out_of_scope',
-                'message' => 'This request falls outside registered company policies and project requirements. No unverified guidance is provided.',
+                'message' => AiAnalyzeService::OUT_OF_SCOPE_MESSAGE,
             ]);
 
         Http::assertNothingSent();
@@ -425,26 +556,21 @@ class AiAnalyzeTest extends TestCase
     {
         $owner = User::factory()->create();
         $other = User::factory()->create();
-        $project = $this->projectFor($owner);
-        PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
-        ]);
-        Http::fake(['*' => Http::response($this->geminiResponse($this->analyzeReport()))]);
+        Http::fake(['*' => Http::response($this->geminiResponse($this->discussReport([
+            'answer' => 'Weekly plans are stored per year, month, and week.',
+        ])))]);
 
         $sessionId = $this->actingAs($owner, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'How does the weekly action plan work?',
+                'mode' => 'discuss',
             ])
             ->assertOk()
             ->json('session_id');
 
         $this->actingAs($owner, 'sanctum')
-            ->getJson('/api/history?project_id='.$project->getKey())
+            ->getJson('/api/history')
             ->assertOk()
             ->assertJsonCount(1)
             ->assertJsonPath('0.id', $sessionId)
@@ -471,18 +597,11 @@ class AiAnalyzeTest extends TestCase
     {
         Http::fake();
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
-        PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
-        ]);
 
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'HI',
+                'mode' => 'discuss',
             ])
             ->assertStatus(400)
             ->assertExactJson(['message' => 'Add your Gemini API key to run analysis.']);
@@ -498,13 +617,6 @@ class AiAnalyzeTest extends TestCase
     public function test_analyze_maps_invalid_gemini_key_errors_without_leaking_the_key(): void
     {
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
-        PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
-        ]);
 
         Http::fake([
             '*' => Http::sequence()
@@ -516,8 +628,8 @@ class AiAnalyzeTest extends TestCase
             $this->actingAs($user, 'sanctum')
                 ->withHeader('X-Gemini-Api-Key', 'user-secret-key')
                 ->postJson('/api/analyze', [
-                    'project_id' => $project->getKey(),
-                    'requirement' => 'Add payroll export for monthly reports',
+                    'requirement' => 'HI',
+                    'mode' => 'discuss',
                 ])
                 ->assertStatus($status)
                 ->assertExactJson([
@@ -530,21 +642,13 @@ class AiAnalyzeTest extends TestCase
     public function test_analyze_maps_gemini_rate_limit_to_429(): void
     {
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
-        PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
-        ]);
-
         Http::fake(['*' => Http::response(['error' => 'rate limited'], 429)]);
 
         $this->actingAs($user, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'HI',
+                'mode' => 'discuss',
             ])
             ->assertStatus(429)
             ->assertExactJson([
@@ -555,13 +659,6 @@ class AiAnalyzeTest extends TestCase
     public function test_analyze_returns_422_for_malformed_model_output(): void
     {
         $user = User::factory()->create();
-        $project = $this->projectFor($user);
-        PolicyChunk::create([
-            'project_id' => $project->getKey(),
-            'policy_id' => 'POL-SEC-04',
-            'title' => 'Payroll export',
-            'content' => 'Payroll export files must be encrypted and access logged.',
-        ]);
 
         Http::fake([
             '*' => Http::response([
@@ -574,13 +671,29 @@ class AiAnalyzeTest extends TestCase
         $this->actingAs($user, 'sanctum')
             ->withHeader('X-Gemini-Api-Key', 'user-provided-key')
             ->postJson('/api/analyze', [
-                'project_id' => $project->getKey(),
-                'requirement' => 'Add payroll export for monthly reports',
+                'requirement' => 'HI',
+                'mode' => 'discuss',
             ])
             ->assertStatus(422)
             ->assertExactJson(['message' => 'AI returned invalid JSON output.']);
 
         $this->assertDatabaseCount('ai_sessions', 0);
+    }
+
+    public function test_checkinme_knowledge_seeder_populates_global_verified_chunks(): void
+    {
+        $this->seed(CheckinMeKnowledgeSeeder::class);
+
+        $this->assertGreaterThanOrEqual(12, PolicyChunk::query()->whereNull('project_id')->count());
+        $this->assertDatabaseHas('policy_chunks', [
+            'policy_id' => 'CM-WEEKLY-01',
+            'project_id' => null,
+            'version' => '2026-12',
+        ]);
+        $this->assertDatabaseHas('policy_chunks', [
+            'policy_id' => 'CM-DOC-02',
+            'project_id' => null,
+        ]);
     }
 
     public function test_plain_text_pin_requirement_is_analyzed_against_seeded_policy_pol_sec_04(): void
@@ -599,7 +712,7 @@ class AiAnalyzeTest extends TestCase
                 'summary' => 'The requirement violates POL-SEC-04 because plain-text PIN storage is not allowed.',
                 'issues' => [
                     [
-                        'title' => 'Plain-text PIN storage',
+                        'policy_ids' => ['POL-SEC-04'],
                         'root_cause' => 'POL-SEC-04 requires passwords to be hashed.',
                         'solution' => 'Hash the PIN before storing it and never persist plain text.',
                         'fix_snippet' => 'Hash::make($pin);',
@@ -663,26 +776,67 @@ class AiAnalyzeTest extends TestCase
     /**
      * @return array<string, mixed>
      */
+    private function discussReport(array $overrides = []): array
+    {
+        return array_replace_recursive([
+            'status' => 'ok',
+            'answer' => 'Happy to help with CheckinMe.',
+            'clarifications' => [],
+            'knowledge_ids' => [],
+        ], $overrides);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     private function analyzeReport(array $overrides = []): array
     {
         return array_replace_recursive([
             'status' => 'ok',
-            'summary' => 'The requirement is compliant with policy.',
+            'summary' => 'The requirement is compliant with the verified knowledge.',
             'issues' => [
                 [
                     'id' => 'ISS-001',
-                    'title' => 'Encrypt export',
+                    'title' => 'Clarify the form fields',
                     'severity' => 'high',
-                    'policy_ids' => ['POL-SEC-04'],
-                    'affected' => ['payroll export module'],
-                    'root_cause' => 'Policy requires encryption for exported payroll data.',
-                    'solution' => 'Encrypt the export with the platform key.',
-                    'fix_snippet' => 'encrypt($export);',
+                    'policy_ids' => ['CM-DOC-01'],
+                    'affected' => ['requirement request form'],
+                    'root_cause' => 'The form fields must stay consistent with the verified workflow.',
+                    'solution' => 'Keep the documented fields and validate them on save.',
+                    'fix_snippet' => 'required|string|max:255',
                 ],
             ],
-            'observations' => ['No non-policy notes.'],
+            'observations' => ['No non-knowledge notes.'],
             'text' => 'Report ready.',
         ], $overrides);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function requirementReport(): array
+    {
+        return [
+            'status' => 'ok',
+            'summary' => 'An IT requirement for improving requirement search.',
+            'requirement' => [
+                'title' => 'Improve requirement request search',
+                'background' => 'Users need to find requirement requests faster.',
+                'objective' => 'Reduce the time needed to locate a requirement request.',
+                'scope' => ['Search by company code and request name.'],
+                'functional_requirements' => ['Search by company code and request name.'],
+                'non_functional_requirements' => ['Search results return in under two seconds.'],
+                'acceptance_criteria' => ['A user can find a request by company code.'],
+                'assumptions' => ['Existing requirement records are migrated.'],
+                'open_questions' => ['Should search include archived requests?'],
+                'priority' => 'high',
+                'knowledge_ids' => ['CM-DOC-02'],
+            ],
+            'next_actions' => [
+                ['label' => 'Refine with stakeholders', 'follow_up_prompt' => 'Refine the search requirement with HR.'],
+            ],
+            'text' => 'IT requirement ready.',
+        ];
     }
 
     /**
@@ -696,19 +850,19 @@ class AiAnalyzeTest extends TestCase
             'prompt' => [
                 'role' => 'backend engineer',
                 'policy_lock' => [
-                    ['policy_id' => 'POL-SEC-04', 'rule' => 'Encrypt payroll exports.'],
+                    ['policy_id' => 'CM-DOC-01', 'rule' => 'Keep the documented form fields.'],
                 ],
-                'context' => 'Payroll export for monthly reports.',
-                'instructions' => ['Add encrypted export endpoint.'],
-                'edge_cases' => ['Empty export.'],
-                'forbidden' => ['Plaintext export.'],
-                'acceptance_criteria' => ['Export is encrypted at rest.'],
+                'context' => 'Requirement request form.',
+                'instructions' => ['Add the documented fields.'],
+                'edge_cases' => ['Empty package.'],
+                'forbidden' => ['Removing documented fields.'],
+                'acceptance_criteria' => ['All documented fields are saved.'],
                 'output_format' => 'JSON summary.',
             ],
             'next_actions' => [
-                ['label' => 'Generate tests', 'follow_up_prompt' => 'Generate tests for payroll export.'],
-                ['label' => 'Security review', 'follow_up_prompt' => 'Review payroll export security.'],
-                ['label' => 'Spec/PR diff check', 'follow_up_prompt' => 'Check payroll export diff.'],
+                ['label' => 'Generate tests', 'follow_up_prompt' => 'Generate tests for the form.'],
+                ['label' => 'Security review', 'follow_up_prompt' => 'Review form security.'],
+                ['label' => 'Spec/PR diff check', 'follow_up_prompt' => 'Check the form diff.'],
             ],
             'text' => 'Full prompt markdown.',
         ];

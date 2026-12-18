@@ -15,7 +15,7 @@ use Illuminate\Support\Str;
 
 class AiAnalyzeService
 {
-    public const OUT_OF_SCOPE_MESSAGE = 'This request falls outside registered company policies and project requirements. No unverified guidance is provided.';
+    public const OUT_OF_SCOPE_MESSAGE = 'This request falls outside the verified CheckinMe knowledge base. Please ask about CheckinMe features, workflows, or requirements, or share the missing detail.';
 
     public const OUT_OF_SCOPE_BODY = [
         'status' => 'out_of_scope',
@@ -35,17 +35,16 @@ class AiAnalyzeService
      */
     public function analyze(User $user, array $data, Request $request): array
     {
-        $project = Project::query()->findOrFail((int) $data['project_id']);
-        $this->access->ensureAccess($user, $project);
+        $project = $this->resolveProject($user, $data['project_id'] ?? null);
         $apiKey = $this->requireUserApiKey($request);
 
         $attachmentData = $this->attachments->process($request);
         $requirement = trim((string) $data['requirement']);
-        $mode = (string) ($data['mode'] ?? config('services.ai_analyze.default_mode', AiAnalyzeOutputValidator::MODE_ANALYZE));
+        $mode = (string) ($data['mode'] ?? config('services.ai_analyze.default_mode', AiAnalyzeOutputValidator::MODE_DISCUSS));
 
         $retrieval = $this->retriever->retrieve($project, $requirement);
 
-        if (! $retrieval->hasPolicySupport()) {
+        if ($this->modeRequiresKnowledge($mode) && ! $retrieval->hasPolicySupport()) {
             $this->persistGatedResponse(
                 user: $user,
                 project: $project,
@@ -61,13 +60,8 @@ class AiAnalyzeService
             return ['body' => self::OUT_OF_SCOPE_BODY, 'status' => 200];
         }
 
-        $policyIds = $retrieval->policyIds();
-        $systemPrompt = AiAnalyzePromptBuilder::buildSystemPrompt(
-            companyName: (string) ($project->company_name ?: $project->name),
-            projectId: $project->getKey(),
-            policyChunks: $retrieval->toPromptArray(),
-            projectContext: $this->projectContext($project),
-        );
+        $knowledgeIds = $retrieval->policyIds();
+        $systemPrompt = $this->systemPrompt($user, $project, $retrieval);
 
         $parts = array_merge(
             [['text' => $this->buildUserPayload($requirement, $attachmentData['text'])]],
@@ -79,7 +73,7 @@ class AiAnalyzeService
             $systemPrompt,
             [['role' => 'user', 'parts' => $parts]],
             $mode,
-            $policyIds,
+            $knowledgeIds,
         );
 
         $answer = $this->answerFromReport($report);
@@ -92,7 +86,7 @@ class AiAnalyzeService
             $requirement,
             $attachmentData,
             $retrieval,
-            $policyIds,
+            $knowledgeIds,
             $report,
             $answer,
             $status,
@@ -100,12 +94,12 @@ class AiAnalyzeService
         ): AiSession {
             $session = AiSession::create([
                 'user_id' => $user->getKey(),
-                'project_id' => $project->getKey(),
+                'project_id' => $project?->getKey(),
                 'mode' => $mode,
                 'status' => $status,
                 'title' => $this->titleFor($requirement),
                 'retrieval_confidence' => $retrieval->confidence,
-                'policy_ids' => $policyIds,
+                'policy_ids' => $knowledgeIds,
             ]);
 
             AiMessage::create([
@@ -127,23 +121,24 @@ class AiAnalyzeService
                 'metadata' => [
                     'mode' => $mode,
                     'status' => $status,
+                    'knowledge_ids' => $knowledgeIds,
                 ],
             ]);
 
             AuditLogger::log(
                 'ai_analyze.analyze',
                 $request,
-                "AI Analyze {$mode} request completed ({$status}).",
+                "Solve AI {$mode} request completed ({$status}).",
                 $session,
                 [
-                    'project_id' => $project->getKey(),
+                    'project_id' => $project?->getKey(),
                     'session_id' => $session->getKey(),
                     'mode' => $mode,
                     'outcome' => $status,
                     'llm_called' => true,
                     'retrieval_confidence' => $retrieval->confidence,
                     'threshold' => $retrieval->threshold,
-                    'policy_ids' => $policyIds,
+                    'knowledge_ids' => $knowledgeIds,
                     'attachments_count' => count($attachmentData['files']),
                 ],
             );
@@ -173,15 +168,10 @@ class AiAnalyzeService
             ->findOrFail((int) $data['session_id']);
 
         $project = $session->project;
-        if (! $project instanceof Project) {
-            throw new AiAnalyzeException(
-                'The project for this session no longer exists.',
-                404,
-                'project_missing'
-            );
+        if ($project instanceof Project) {
+            $this->access->ensureAccess($user, $project);
         }
 
-        $this->access->ensureAccess($user, $project);
         $apiKey = $this->requireUserApiKey($request);
 
         $attachmentData = $this->attachments->process($request);
@@ -198,7 +188,7 @@ class AiAnalyzeService
 
         $retrieval = $this->retriever->retrieve($project, $retrievalQuery);
 
-        if (! $retrieval->hasPolicySupport()) {
+        if ($this->modeRequiresKnowledge($mode) && ! $retrieval->hasPolicySupport()) {
             $this->persistGatedResponse(
                 user: $user,
                 project: $project,
@@ -214,13 +204,8 @@ class AiAnalyzeService
             return ['body' => self::OUT_OF_SCOPE_BODY, 'status' => 200];
         }
 
-        $policyIds = $retrieval->policyIds();
-        $systemPrompt = AiAnalyzePromptBuilder::buildSystemPrompt(
-            companyName: (string) ($project->company_name ?: $project->name),
-            projectId: $project->getKey(),
-            policyChunks: $retrieval->toPromptArray(),
-            projectContext: $this->projectContext($project),
-        );
+        $knowledgeIds = $retrieval->policyIds();
+        $systemPrompt = $this->systemPrompt($user, $project, $retrieval);
 
         $contents = [];
         foreach ($history as $message) {
@@ -243,7 +228,7 @@ class AiAnalyzeService
         );
         $this->appendContent($contents, 'user', $parts);
 
-        $report = $this->llm->generate($apiKey, $systemPrompt, $contents, $mode, $policyIds);
+        $report = $this->llm->generate($apiKey, $systemPrompt, $contents, $mode, $knowledgeIds);
         $answer = $this->answerFromReport($report);
         $status = ($report['status'] ?? 'ok') === 'out_of_scope' ? 'out_of_scope' : 'ok';
 
@@ -254,7 +239,7 @@ class AiAnalyzeService
             $requirement,
             $attachmentData,
             $retrieval,
-            $policyIds,
+            $knowledgeIds,
             $report,
             $answer,
             $status,
@@ -279,6 +264,7 @@ class AiAnalyzeService
                 'metadata' => [
                     'mode' => $mode,
                     'status' => $status,
+                    'knowledge_ids' => $knowledgeIds,
                 ],
             ]);
 
@@ -288,24 +274,24 @@ class AiAnalyzeService
                 'retrieval_confidence' => $retrieval->confidence,
                 'policy_ids' => array_values(array_unique(array_merge(
                     (array) ($session->policy_ids ?? []),
-                    $policyIds
+                    $knowledgeIds
                 ))),
             ])->save();
 
             AuditLogger::log(
                 'ai_analyze.follow_up',
                 $request,
-                "AI Analyze {$mode} follow-up completed ({$status}).",
+                "Solve AI {$mode} follow-up completed ({$status}).",
                 $session,
                 [
-                    'project_id' => $project->getKey(),
+                    'project_id' => $project?->getKey(),
                     'session_id' => $session->getKey(),
                     'mode' => $mode,
                     'outcome' => $status,
                     'llm_called' => true,
                     'retrieval_confidence' => $retrieval->confidence,
                     'threshold' => $retrieval->threshold,
-                    'policy_ids' => $policyIds,
+                    'knowledge_ids' => $knowledgeIds,
                     'attachments_count' => count($attachmentData['files']),
                 ],
             );
@@ -321,12 +307,32 @@ class AiAnalyzeService
         ];
     }
 
+    private function resolveProject(User $user, mixed $projectId): ?Project
+    {
+        if ($projectId === null || $projectId === '') {
+            return null;
+        }
+
+        $project = Project::query()->findOrFail((int) $projectId);
+        $this->access->ensureAccess($user, $project);
+
+        return $project;
+    }
+
+    private function modeRequiresKnowledge(string $mode): bool
+    {
+        return in_array($mode, [
+            AiAnalyzeOutputValidator::MODE_ANALYZE,
+            AiAnalyzeOutputValidator::MODE_GENERATE,
+        ], true);
+    }
+
     /**
      * @param  array<int, array{name: string, mime: string, size: int}>  $attachments
      */
     private function persistGatedResponse(
         User $user,
-        Project $project,
+        ?Project $project,
         string $mode,
         string $requirement,
         array $attachments,
@@ -349,7 +355,7 @@ class AiAnalyzeService
             if ($session === null) {
                 $session = AiSession::create([
                     'user_id' => $user->getKey(),
-                    'project_id' => $project->getKey(),
+                    'project_id' => $project?->getKey(),
                     'mode' => $mode,
                     'status' => 'out_of_scope',
                     'title' => $this->titleFor($requirement),
@@ -389,17 +395,17 @@ class AiAnalyzeService
             AuditLogger::log(
                 $action,
                 $request,
-                "AI Analyze {$mode} request returned out_of_scope without calling the LLM.",
+                "Solve AI {$mode} request returned out_of_scope without calling the LLM.",
                 $session,
                 [
-                    'project_id' => $project->getKey(),
+                    'project_id' => $project?->getKey(),
                     'session_id' => $session->getKey(),
                     'mode' => $mode,
                     'outcome' => 'out_of_scope',
                     'llm_called' => false,
                     'retrieval_confidence' => $retrieval->confidence,
                     'threshold' => $retrieval->threshold,
-                    'policy_ids' => [],
+                    'knowledge_ids' => [],
                     'attachments_count' => count($attachments),
                 ],
             );
@@ -422,15 +428,40 @@ class AiAnalyzeService
         return $apiKey;
     }
 
+    private function systemPrompt(User $user, ?Project $project, PolicyRetrievalResult $retrieval): string
+    {
+        return AiAnalyzePromptBuilder::buildSystemPrompt(
+            userName: $this->displayName($user),
+            knowledgeChunks: $retrieval->toPromptArray(),
+            context: $this->context($project),
+        );
+    }
+
+    private function displayName(User $user): string
+    {
+        $name = trim((string) ($user->name ?? ''));
+
+        return $name !== '' ? $name : 'there';
+    }
+
     /**
      * @return array<string, mixed>
      */
-    private function projectContext(Project $project): array
+    private function context(?Project $project): array
     {
-        $context = $project->toContextArray();
-        $context['project_id'] = $project->getKey();
+        if ($project instanceof Project) {
+            $context = $project->toContextArray();
+            $context['project_id'] = $project->getKey();
 
-        return $context;
+            return $context;
+        }
+
+        return [
+            'product' => 'CheckinMe System',
+            'assistant' => 'Solve AI',
+            'role' => 'Business Analyst',
+            'note' => 'Use only the verified knowledge chunks provided. Never invent CheckinMe features.',
+        ];
     }
 
     private function buildUserPayload(string $requirement, string $attachmentText): string
@@ -449,7 +480,7 @@ class AiAnalyzeService
      */
     private function answerFromReport(array $report): string
     {
-        $answer = $report['text'] ?? $report['message'] ?? '';
+        $answer = $report['answer'] ?? $report['text'] ?? $report['message'] ?? '';
 
         return is_string($answer) ? $answer : '';
     }

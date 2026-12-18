@@ -15,15 +15,18 @@ class PolicyRetriever
         'at', 'by', 'as', 'or', 'an', 'a', 'we', 'us', 'i', 'please', 'add', 'new',
     ];
 
-    public function retrieve(Project $project, string $query): PolicyRetrievalResult
+    public function retrieve(?Project $project, string $query): PolicyRetrievalResult
     {
         $threshold = (float) config('services.ai_analyze.retrieval_confidence_threshold', 0.25);
         $limit = max(1, (int) config('services.ai_analyze.max_policy_chunks', 8));
 
         $chunks = PolicyChunk::query()
             ->where(function ($builder) use ($project): void {
-                $builder->where('project_id', $project->getKey())
-                    ->orWhereNull('project_id');
+                $builder->whereNull('project_id');
+
+                if ($project instanceof Project) {
+                    $builder->orWhere('project_id', $project->getKey());
+                }
             })
             ->orderByDesc('id')
             ->get();

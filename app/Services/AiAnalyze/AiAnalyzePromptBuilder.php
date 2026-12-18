@@ -7,32 +7,32 @@ class AiAnalyzePromptBuilder
     public const TEMPLATE_PATH = 'src/ai/prompts/aiAnalyze.system.txt';
 
     /**
-     * Replace the runtime placeholders in the AI Analyze system prompt template.
+     * Replace the runtime placeholders in the Solve AI system prompt template.
      *
-     * @param  array<int, array<string, mixed>>|string  $policyChunks
-     * @param  array<string, mixed>|string  $projectContext
+     * @param  array<int, array<string, mixed>>|string  $knowledgeChunks
+     * @param  array<string, mixed>|string  $context
      */
     public static function buildSystemPrompt(
-        string $companyName,
-        string|int $projectId,
-        array|string $policyChunks,
-        array|string $projectContext,
+        string $userName,
+        array|string $knowledgeChunks,
+        array|string $context = [],
+        string $companyName = 'CheckinMe',
     ): string {
         $template = file_get_contents(base_path(self::TEMPLATE_PATH));
 
         if ($template === false) {
-            throw new \RuntimeException('AI Analyze system prompt template could not be read.');
+            throw new \RuntimeException('Solve AI system prompt template could not be read.');
         }
 
         $replacements = [
+            '{{USER_NAME}}' => $userName,
             '{{COMPANY_NAME}}' => $companyName,
-            '{{PROJECT_ID}}' => (string) $projectId,
-            '{{RETRIEVED_POLICY_CHUNKS_WITH_IDS}}' => self::encodeValue($policyChunks),
-            '{{PROJECT_CONTEXT}}' => self::encodeValue($projectContext),
+            '{{KNOWLEDGE_CHUNKS}}' => self::encodeValue($knowledgeChunks),
+            '{{CONTEXT}}' => self::encodeValue($context),
         ];
 
-        // strtr performs a single pass, so placeholder-like text inside policy
-        // content or project context is never expanded again.
+        // strtr performs a single pass, so placeholder-like text inside knowledge
+        // content or context is never expanded again.
         return strtr($template, $replacements);
     }
 
