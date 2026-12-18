@@ -10,3 +10,4 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('telegram:send-daily-reminders')->dailyAt('22:00');
+Schedule::command('security:prune-events')->dailyAt('03:15')->withoutOverlapping();

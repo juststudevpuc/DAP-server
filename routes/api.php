@@ -11,6 +11,7 @@ use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\DocRequirementController;
 use App\Http\Controllers\FlowchartController;
 use App\Http\Controllers\IntegrationController;
+use App\Http\Controllers\SecurityDashboardController;
 use App\Http\Controllers\SuperAdminDashboardController;
 use App\Http\Controllers\SuperAdminHealthController;
 use App\Http\Controllers\SuperAdminSecurityController;
@@ -129,6 +130,25 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/security/settings', [SuperAdminSecurityController::class, 'updateSettings']);
         Route::patch('/users/{user}/role', [UserManagementController::class, 'updateRole']);
         Route::delete('/users/{user}', [UserManagementController::class, 'destroy']);
+    });
+
+    // Security Dashboard (admin / super admin / security admin only)
+    Route::middleware('security.access')->prefix('security')->group(function () {
+        Route::get('/overview', [SecurityDashboardController::class, 'overview']);
+        Route::get('/timeseries', [SecurityDashboardController::class, 'timeseries']);
+        Route::get('/events', [SecurityDashboardController::class, 'events']);
+        Route::get('/offenders', [SecurityDashboardController::class, 'offenders']);
+        Route::post('/ip-blocks', [SecurityDashboardController::class, 'storeIpBlock']);
+        Route::delete('/ip-blocks/{ip}', [SecurityDashboardController::class, 'destroyIpBlock']);
+
+        // Compatibility aliases for the existing Security Dashboard client service.
+        Route::get('/timeline', [SecurityDashboardController::class, 'timeseries']);
+        Route::get('/threats', [SecurityDashboardController::class, 'events']);
+        Route::get('/offenders/{ip}', [SecurityDashboardController::class, 'inspectOffender']);
+        Route::post('/offenders/block', [SecurityDashboardController::class, 'storeIpBlock']);
+        Route::delete('/offenders/{ip}/block', [SecurityDashboardController::class, 'destroyIpBlock']);
+        Route::get('/audit-log', [SecurityDashboardController::class, 'auditLog']);
+        Route::get('/webhooks/alerts', [SecurityDashboardController::class, 'webhookAlerts']);
     });
 
 });

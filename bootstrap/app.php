@@ -1,7 +1,10 @@
 <?php
 
+use App\Http\Middleware\CheckBlockedIp;
 use App\Http\Middleware\EnsureIsSuperAdmin;
+use App\Http\Middleware\EnsureSecurityDashboardAccess;
 use App\Http\Middleware\EnsureUserIsAdmin;
+use App\Http\Middleware\RecordSecurityTelemetry;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -27,10 +30,15 @@ return Application::configure(basePath: dirname(__DIR__))
             'telegram/webhook',
         ]);
         $middleware->trustProxies(at: $trustedProxies ?: null);
+        $middleware->api(prepend: [
+            RecordSecurityTelemetry::class,
+            CheckBlockedIp::class,
+        ]);
         $middleware->alias([
-        'isAdmin' => EnsureUserIsAdmin::class,
-        'isSuperAdmin' => EnsureIsSuperAdmin::class,
-    ]);
+            'isAdmin' => EnsureUserIsAdmin::class,
+            'isSuperAdmin' => EnsureIsSuperAdmin::class,
+            'security.access' => EnsureSecurityDashboardAccess::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //
