@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\FlowchartGenerationException;
+use App\Support\GeminiApiKey;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -76,7 +77,7 @@ class FlowchartGeneratorService
     {
         $apiKey = $userApiKey !== null && trim($userApiKey) !== ''
             ? trim($userApiKey)
-            : trim((string) config('services.gemini.api_key', ''));
+            : (GeminiApiKey::configured() ?? '');
 
         if ($apiKey === '') {
             throw new FlowchartGenerationException(

@@ -50,4 +50,14 @@ return [
         'connect_timeout' => (int) env('GEMINI_CONNECT_TIMEOUT', 10),
     ],
 
+    'ai_analyze' => [
+        'default_mode' => env('AI_ANALYZE_DEFAULT_MODE', 'analyze_required'),
+        'retrieval_confidence_threshold' => (float) env('AI_ANALYZE_CONFIDENCE_THRESHOLD', 0.25),
+        'max_policy_chunks' => (int) env('AI_ANALYZE_MAX_POLICY_CHUNKS', 8),
+        'max_files' => (int) env('AI_ANALYZE_MAX_FILES', 5),
+        'max_file_kb' => (int) env('AI_ANALYZE_MAX_FILE_KB', 5120),
+        'max_file_chars' => (int) env('AI_ANALYZE_MAX_FILE_CHARS', 20000),
+        'max_attachment_chars' => (int) env('AI_ANALYZE_MAX_ATTACHMENT_CHARS', 40000),
+    ],
+
 ];

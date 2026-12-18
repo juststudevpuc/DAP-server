@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\FlowchartGenerationException;
 use App\Services\FlowchartGeneratorService;
+use App\Support\GeminiApiKey;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -21,10 +22,10 @@ class FlowchartController extends Controller
             'platforms' => ['nullable', 'string'],
         ]);
 
-        $apiKey = trim((string) $request->header('X-Gemini-Api-Key'));
+        $apiKey = GeminiApiKey::getUserGeminiKey($request);
 
         try {
-            return response()->json($generator->generate($input, $apiKey !== '' ? $apiKey : null));
+            return response()->json($generator->generate($input, $apiKey));
         } catch (FlowchartGenerationException $exception) {
             Log::error('Gemini flowchart generation failed.', [
                 'status' => $exception->statusCode,

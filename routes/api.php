@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\UserManagementController;
+use App\Http\Controllers\AiAnalyzeController;
 use App\Http\Controllers\AdminSettingController;
 use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\AuditLogController;
@@ -49,6 +50,13 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     Route::post('/flowcharts/generate', [FlowchartController::class, 'generate']);
+
+    // AI Analyze
+    Route::get('/projects', [AiAnalyzeController::class, 'projects']);
+    Route::get('/history', [AiAnalyzeController::class, 'history']);
+    Route::get('/session/{id}', [AiAnalyzeController::class, 'session'])->whereNumber('id');
+    Route::post('/analyze', [AiAnalyzeController::class, 'analyze']);
+    Route::post('/followUp', [AiAnalyzeController::class, 'followUp']);
 
     Route::post('/doc-requirements/ai-generate', [DocRequirementController::class, 'aiGenerate']);
     Route::post('/doc-requirements/send-telegram', [DocRequirementController::class, 'sendTelegram']);

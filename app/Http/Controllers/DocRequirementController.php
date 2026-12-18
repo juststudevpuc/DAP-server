@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exceptions\DocRequirementAiGenerationException;
 use App\Models\DocRequirement;
 use App\Services\DocRequirementAiService;
+use App\Support\GeminiApiKey;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
@@ -25,10 +26,10 @@ class DocRequirementController extends Controller
             'request_name' => ['sometimes', 'nullable', 'string', 'max:255'],
         ]);
         $input['language'] = $input['language'] ?? 'auto';
-        $apiKey = trim((string) $request->header('X-Gemini-Api-Key'));
+        $apiKey = GeminiApiKey::getUserGeminiKey($request);
 
         try {
-            return response()->json($service->generate($input, $apiKey !== '' ? $apiKey : null));
+            return response()->json($service->generate($input, $apiKey));
         } catch (DocRequirementAiGenerationException $exception) {
             Log::error('Gemini doc requirement generation failed.', [
                 'status' => $exception->statusCode,
