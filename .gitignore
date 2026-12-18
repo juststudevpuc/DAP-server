@@ -22,3 +22,27 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# ==========================================
+# DAP Backup Agent - Security Protection
+# ==========================================
+
+# Environment and sensitive configuration
+.env
+.env.*
+!.env.example
+
+# Database backup files
+/backups/
+*.dump
+*.dump.enc
+*.pgdump
+*.sql.enc
+
+# Backup agent development files
+/scripts/*.bak
+/scripts/backup_to_telegram_v*.sh
+
+# Temporary backup files
+*.dump.tmp
+*.dump.enc.tmp
