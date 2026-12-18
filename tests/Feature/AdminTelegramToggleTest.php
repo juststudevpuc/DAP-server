@@ -19,6 +19,7 @@ class AdminTelegramToggleTest extends TestCase
             "/api/admin/users/{$target->id}/settings",
             ['telegram_notifications_enabled' => true]
         );
+        
 
         $response->assertOk()
             ->assertJsonPath('success', true)
