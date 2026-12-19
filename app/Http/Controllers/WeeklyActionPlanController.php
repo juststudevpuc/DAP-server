@@ -2,12 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\WeeklyRecommendationException;
 use App\Models\WeeklyActionPlan;
 use App\Models\TeamSummaryNote;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 use App\Services\WeeklyPlanService;
+use App\Services\WeeklyMetricAnalysisService;
+use App\Services\WeeklyRecommendationService;
+use App\Support\GeminiApiKey;
 use App\Http\Resources\WeeklyPlanResource;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -167,6 +171,39 @@ class WeeklyActionPlanController extends Controller
         }
 
         return new WeeklyPlanResource($weeklyPlan->load('dailyMetrics'));
+    }
+
+    public function analysis(Request $request, WeeklyActionPlan $weeklyPlan, WeeklyMetricAnalysisService $analysisService): JsonResponse
+    {
+        if ($weeklyPlan->user_id !== $request->user()->id) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        return response()->json([
+            'success' => true,
+            'analysis' => $analysisService->analyze($weeklyPlan),
+        ]);
+    }
+
+    public function recommendations(Request $request, WeeklyActionPlan $weeklyPlan, WeeklyRecommendationService $recommendationService): JsonResponse
+    {
+        if ($weeklyPlan->user_id !== $request->user()->id) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $validated = $request->validate(['language' => ['nullable', 'string', 'in:en,km']]);
+
+        try {
+            $result = $recommendationService->generate(
+                $weeklyPlan,
+                $validated['language'] ?? 'en',
+                GeminiApiKey::getUserGeminiKey($request),
+            );
+        } catch (WeeklyRecommendationException $exception) {
+            return response()->json(['message' => $exception->getMessage()], $exception->statusCode);
+        }
+
+        return response()->json(['success' => true, ...$result]);
     }
 
     public function update(Request $request, WeeklyActionPlan $weeklyPlan): WeeklyPlanResource

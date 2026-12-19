@@ -99,7 +99,7 @@ send_failure_notification() {
     fi
 
     # Validate notification configuration
-    if [[ ! "${TELEGRAM_BOT_TOKEN:-}" =~ ^[0-9]+:[a-zA-Z0-9_-]+$ ]] ||
+    if [[ ! "${TELEGRAM_BOT_TOKEN_BACKUP:-}" =~ ^[0-9]+:[a-zA-Z0-9_-]+$ ]] ||
        [[ ! "${TELEGRAM_CHAT_ID:-}" =~ ^-100[0-9]+$ ]]; then
 
         printf '[WARN] Failure notification credentials unavailable\n' >&2
@@ -155,7 +155,7 @@ EOF
 
     if ! alert_response="$(
         printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' \
-            "$TELEGRAM_BOT_TOKEN" |
+            "$TELEGRAM_BOT_TOKEN_BACKUP" |
 
         MSYS2_ARG_CONV_EXCL="*" \
         "$CURL_BIN" \
@@ -311,7 +311,7 @@ fi
 
 REQUIRED_VARS=(
     "NEON_DATABASE_URL"
-    "TELEGRAM_BOT_TOKEN"
+    "TELEGRAM_BOT_TOKEN_BACKUP"
     "TELEGRAM_CHAT_ID"
     "BACKUP_ENCRYPTION_KEY"
 )
@@ -430,7 +430,7 @@ if [[ ! "$TELEGRAM_CHAT_ID" =~ ^-100[0-9]+$ ]]; then
     exit 1
 fi
 
-if [[ ! "$TELEGRAM_BOT_TOKEN" =~ ^[0-9]+:[a-zA-Z0-9_-]+$ ]]; then
+if [[ ! "$TELEGRAM_BOT_TOKEN_BACKUP" =~ ^[0-9]+:[a-zA-Z0-9_-]+$ ]]; then
     log_error "Invalid Telegram bot token format"
     exit 1
 fi
@@ -452,7 +452,7 @@ telegram_api() {
     shift
 
     printf 'url = "https://api.telegram.org/bot%s/%s"\n' \
-        "$TELEGRAM_BOT_TOKEN" \
+        "$TELEGRAM_BOT_TOKEN_BACKUP" \
         "$method" |
 
     MSYS2_ARG_CONV_EXCL="*" \

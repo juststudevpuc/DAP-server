@@ -2,14 +2,19 @@
 
 namespace App\Http\Requests;
 
-use Illuminate\Contracts\Validation\ValidationRule;
+use App\Models\DailyMetric;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateDailyMetricRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        $dailyMetric = $this->route('dailyMetric');
+        $user = $this->user();
+
+        return $user !== null
+            && $dailyMetric instanceof DailyMetric
+            && $dailyMetric->weeklyPlan()->where('user_id', $user->id)->exists();
     }
 
     public function rules(): array

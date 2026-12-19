@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use App\Http\Middleware\CheckBlockedIp;
 use App\Http\Middleware\EnsureIsSuperAdmin;

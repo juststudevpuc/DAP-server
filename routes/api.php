@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use App\Http\Controllers\Admin\UserManagementController;
 use App\Http\Controllers\AiAnalyzeController;
@@ -85,6 +85,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/weekly-plans/current', [WeeklyActionPlanController::class, 'current']);
 
     // App Data Routes
+    Route::get('/weekly-plans/{weeklyPlan}/analysis', [WeeklyActionPlanController::class, 'analysis']);
+    Route::post('/weekly-plans/{weeklyPlan}/recommendations', [WeeklyActionPlanController::class, 'recommendations']);
     Route::apiResource('weekly-plans', WeeklyActionPlanController::class);
     Route::patch('daily-metrics/{dailyMetric}', [DailyMetricController::class, 'update']);
 
