@@ -95,6 +95,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/users', [UserManagementController::class, 'index']);
         Route::put('/users/{user}/reset-password', [UserManagementController::class, 'adminResetPassword']);
         Route::get('/company-summary', [WeeklyActionPlanController::class, 'companySummary']);
+        Route::get('/company-summary/analysis', [WeeklyActionPlanController::class, 'teamWeeklyAnalysis']);
+        Route::post('/company-summary/recommendations', [WeeklyActionPlanController::class, 'teamRecommendations']);
         Route::get('/member-plan', [WeeklyActionPlanController::class, 'getMemberPlan']);
         Route::get('/team-reports', [WeeklyActionPlanController::class, 'teamReportsSummary']);
 

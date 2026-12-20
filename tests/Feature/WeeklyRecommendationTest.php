@@ -112,6 +112,8 @@ class WeeklyRecommendationTest extends TestCase
             $this->assertSame(['2026-12-07', '2026-12-08'], array_column($week['daily_metrics'], 'record_date'));
             $this->assertSame('Selected week follow-up', $week['daily_metrics'][0]['comment']);
             $this->assertStringContainsString('untrusted evidence', $payload['systemInstruction']['parts'][0]['text']);
+            $this->assertStringContainsString('simple, everyday English (A2-B1 level)', $payload['systemInstruction']['parts'][0]['text']);
+            $this->assertStringContainsString('natural, neutral and respectful tone', $payload['systemInstruction']['parts'][0]['text']);
             $this->assertSame(['what_worked', 'what_didnt_work', 'what_to_improve', 'what_is_next'], $payload['generationConfig']['responseJsonSchema']['required']);
             $this->assertCount(1, $payload['contents']);
             $this->assertArrayNotHasKey('tools', $payload);
@@ -165,9 +167,8 @@ class WeeklyRecommendationTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_missing_api_key_returns_a_clear_error(): void
+    public function test_missing_member_api_key_never_uses_the_server_key(): void
     {
-        config(['services.gemini.api_key' => null]);
         Http::fake();
         $user = User::factory()->create();
         $plan = $this->plan($user, true);
@@ -191,6 +192,7 @@ class WeeklyRecommendationTest extends TestCase
             ->push(['error' => ['message' => 'private provider data']], 429)]);
 
         $this->actingAs($user, 'sanctum')
+            ->withHeader('X-Gemini-Api-Key', 'member-test-key')
             ->postJson("/api/weekly-plans/{$plan->id}/recommendations")
             ->assertStatus(502)
             ->assertJsonPath('message', 'Gemini returned invalid weekly recommendations. Please try again.');
@@ -212,6 +214,7 @@ class WeeklyRecommendationTest extends TestCase
         ]);
 
         $this->actingAs($user, 'sanctum')
+            ->withHeader('X-Gemini-Api-Key', 'member-test-key')
             ->postJson("/api/weekly-plans/{$plan->id}/recommendations", ['language' => 'km'])
             ->assertOk()
             ->assertJsonPath('model', 'gemini-3.1-flash-lite')
@@ -220,7 +223,8 @@ class WeeklyRecommendationTest extends TestCase
         Http::assertSentCount(2);
         $requests = Http::recorded()->map(fn ($pair) => $pair[0]);
         $this->assertSame($requests[0]->data(), $requests[1]->data());
-        $this->assertTrue($requests[0]->hasHeader('x-goog-api-key', 'server-test-key'));
+        $this->assertTrue($requests[0]->hasHeader('x-goog-api-key', 'member-test-key'));
+        $this->assertTrue($requests[1]->hasHeader('x-goog-api-key', 'member-test-key'));
         $input = json_decode($requests[1]->data()['contents'][0]['parts'][0]['text'], true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame('km', $input['language']);
         $this->assertSame('2026-12-07', $input['selected_week']['period']['start_date']);
