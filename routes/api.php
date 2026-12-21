@@ -18,6 +18,8 @@ use App\Http\Controllers\SuperAdminSecurityController;
 use App\Http\Controllers\SuperAdminSessionController;
 use App\Http\Controllers\TelegramController;
 use App\Http\Controllers\WeeklyActionPlanController;
+use App\Http\Middleware\CheckBlockedIp;
+use App\Http\Middleware\RecordSecurityTelemetry;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -25,7 +27,7 @@ use Illuminate\Support\Facades\Route;
 // Zero-DB health check for Render & uptime monitors (keeps Neon free tier asleep when idle)
 Route::get('/health', function () {
     return response()->json(['status' => 'ok']);
-});
+})->withoutMiddleware([RecordSecurityTelemetry::class, CheckBlockedIp::class]);
 
 Route::get('/public/stats', function () {
     return response()->json([

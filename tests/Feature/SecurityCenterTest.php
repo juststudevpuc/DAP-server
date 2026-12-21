@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\SecurityEvent;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -12,6 +13,20 @@ use Tests\TestCase;
 class SecurityCenterTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_public_liveness_check_does_not_query_database_even_with_database_cache(): void
+    {
+        config(['cache.default' => 'database']);
+        DB::enableQueryLog();
+
+        try {
+            $this->getJson('/api/health')->assertOk()->assertExactJson(['status' => 'ok']);
+            $this->assertSame([], DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
+    }
 
     public function test_registration_is_recorded_and_alerted_only_to_linked_admin_chats(): void
     {

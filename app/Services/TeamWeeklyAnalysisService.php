@@ -38,13 +38,17 @@ class TeamWeeklyAnalysisService
         }
 
         $endDate = CarbonImmutable::parse($startDate)->addDays(6)->toDateString();
+        $nextDay = CarbonImmutable::parse($startDate)->addDay()->toDateString();
+        $nextWeek = CarbonImmutable::parse($endDate)->addDay()->toDateString();
 
         // A row must belong to a plan whose stored start date is the selected Monday,
         // and its own record date must fall within the selected week.
         $plans = WeeklyActionPlan::query()
             ->select(['id', 'user_id', 'start_date', 'end_date', ...array_values(self::TARGET_FIELDS)])
-            ->whereDate('start_date', $startDate)
-            ->with(['dailyMetrics' => fn ($query) => $query->whereBetween('record_date', [$startDate, $endDate])])
+            ->where('start_date', '>=', $startDate)
+            ->where('start_date', '<', $nextDay)
+            ->with(['dailyMetrics' => fn ($query) => $query->where('record_date', '>=', $startDate)
+                ->where('record_date', '<', $nextWeek)])
             ->orderBy('user_id')
             ->orderBy('id')
             ->get();

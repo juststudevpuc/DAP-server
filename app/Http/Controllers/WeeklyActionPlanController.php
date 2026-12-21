@@ -583,13 +583,18 @@ class WeeklyActionPlanController extends Controller
 
         if ($hasCustomRange) {
             // Include plans overlapping the requested dates, even across months or years.
-            $query->whereDate('start_date', '<=', $endDate)
-                ->whereDate('end_date', '>=', $startDate)
-                ->with(['dailyMetrics' => fn ($query) => $query->whereDate('record_date', '>=', $startDate)
-                    ->whereDate('record_date', '<=', $endDate)]);
+            $afterEndDate = Carbon::parse($endDate)->addDay()->toDateString();
+            $query->where('start_date', '<', $afterEndDate)
+                ->where('end_date', '>=', $startDate)
+                ->with(['dailyMetrics' => fn ($query) => $query->where('record_date', '>=', $startDate)
+                    ->where('record_date', '<', $afterEndDate)]);
         } elseif ($expectedStartDate) {
-            $query->whereDate('start_date', $expectedStartDate)
-                ->with(['dailyMetrics' => fn ($query) => $query->whereBetween('record_date', [$expectedStartDate, $expectedEndDate])]);
+            $afterStartDate = Carbon::parse($expectedStartDate)->addDay()->toDateString();
+            $afterEndDate = Carbon::parse($expectedEndDate)->addDay()->toDateString();
+            $query->where('start_date', '>=', $expectedStartDate)
+                ->where('start_date', '<', $afterStartDate)
+                ->with(['dailyMetrics' => fn ($query) => $query->where('record_date', '>=', $expectedStartDate)
+                    ->where('record_date', '<', $afterEndDate)]);
         } elseif ($year && $month) {
             $monthDates = $this->planService->resolveMonthStartDates($year, $month);
             $query->whereIn(DB::raw('DATE(start_date)'), $monthDates);
