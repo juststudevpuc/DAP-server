@@ -132,33 +132,6 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/users/{user}', [UserManagementController::class, 'destroy']);
     });
 
-    // Security Dashboard
-    // Read/inspect: user, admin, super_admin, security_admin.
-    // Write (block/unblock): admin, super_admin, security_admin only.
-    Route::prefix('security')->group(function () {
-        Route::middleware('security.read')->group(function () {
-            Route::get('/overview', [SecurityDashboardController::class, 'overview']);
-            Route::get('/timeseries', [SecurityDashboardController::class, 'timeseries']);
-            Route::get('/events', [SecurityDashboardController::class, 'events']);
-            Route::get('/offenders', [SecurityDashboardController::class, 'offenders']);
-            Route::get('/offenders/{ip}', [SecurityDashboardController::class, 'inspectOffender']);
-
-            // Compatibility aliases for the existing Security Dashboard client service.
-            Route::get('/timeline', [SecurityDashboardController::class, 'timeseries']);
-            Route::get('/threats', [SecurityDashboardController::class, 'events']);
-            Route::get('/audit-log', [SecurityDashboardController::class, 'auditLog']);
-            Route::get('/webhooks/alerts', [SecurityDashboardController::class, 'webhookAlerts']);
-        });
-
-        Route::middleware('security.write')->group(function () {
-            Route::post('/ip-blocks', [SecurityDashboardController::class, 'storeIpBlock']);
-            Route::delete('/ip-blocks/{ip}', [SecurityDashboardController::class, 'destroyIpBlock']);
-
-            // Compatibility aliases for the existing Security Dashboard client service.
-            Route::post('/offenders/block', [SecurityDashboardController::class, 'storeIpBlock']);
-            Route::delete('/offenders/{ip}/block', [SecurityDashboardController::class, 'destroyIpBlock']);
-        });
-    });
-
+    
 });
 
