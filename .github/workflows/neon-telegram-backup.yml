@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: neon-telegram-backup
@@ -15,6 +16,7 @@ concurrency:
 
 jobs:
   backup:
+    if: github.event_name != 'schedule' || vars.BACKUP_SCHEDULE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -24,7 +26,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check daily backup limit
+        id: daily_limit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check_backup_daily_limit.sh
+
       - name: Install PostgreSQL 18 client and backup tools
+        if: steps.daily_limit.outputs.eligible == 'true'
         shell: bash
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
@@ -37,6 +47,7 @@ jobs:
           echo '/usr/lib/postgresql/18/bin' >> "$GITHUB_PATH"
           
       - name: Create and deliver encrypted backup
+        if: steps.daily_limit.outputs.eligible == 'true'
         shell: bash
         env:
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}

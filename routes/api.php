@@ -6,6 +6,7 @@ use App\Http\Controllers\AdminSettingController;
 use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BackupTelegramController;
 use App\Http\Controllers\DailyMetricController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\DocRequirementController;
@@ -41,6 +42,10 @@ Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10
 
 // ðŸš¨ TELEGRAM WEBHOOK: Must be public because Telegram's servers don't log in.
 Route::post('/telegram/{secret}/webhook', [TelegramController::class, 'handleWebhook']);
+
+// The backup bot authenticates with a webhook secret and an administrator allowlist without database access.
+Route::post('/backup-telegram/webhook', [BackupTelegramController::class, 'handleWebhook'])
+    ->withoutMiddleware([RecordSecurityTelemetry::class, CheckBlockedIp::class]);
 
 // 2. Protected Routes (Require a valid Bearer token)
 Route::middleware('auth:sanctum')->group(function () {

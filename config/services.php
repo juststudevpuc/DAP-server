@@ -42,6 +42,18 @@ return [
         'chat_id' => env('TELEGRAM_CHAT_ID'),
     ],
 
+    'telegram_backup' => [
+        'bot_token' => env('TELEGRAM_BOT_TOKEN_BACKUP'),
+        'webhook_secret' => env('BACKUP_TELEGRAM_WEBHOOK_SECRET'),
+        'admin_ids' => array_values(array_filter(array_map('trim', explode(',', (string) env('BACKUP_TELEGRAM_ADMIN_IDS', ''))))),
+    ],
+
+    'backup_github' => [
+        'token' => env('BACKUP_GITHUB_TOKEN'),
+        'repository' => env('BACKUP_GITHUB_REPOSITORY', 'juststudevpuc/DAP-server'),
+        'ref' => env('BACKUP_GITHUB_REF', 'main'),
+    ],
+
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
         'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
