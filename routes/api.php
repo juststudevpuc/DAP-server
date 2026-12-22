@@ -11,7 +11,6 @@ use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\DocRequirementController;
 use App\Http\Controllers\FlowchartController;
 use App\Http\Controllers\IntegrationController;
-use App\Http\Controllers\SecurityDashboardController;
 use App\Http\Controllers\SuperAdminDashboardController;
 use App\Http\Controllers\SuperAdminHealthController;
 use App\Http\Controllers\SuperAdminSecurityController;
