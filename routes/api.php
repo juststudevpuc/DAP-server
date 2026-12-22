@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 
 use App\Http\Controllers\Admin\UserManagementController;
 use App\Http\Controllers\AiAnalyzeController;
@@ -18,6 +18,8 @@ use App\Http\Controllers\SuperAdminSecurityController;
 use App\Http\Controllers\SuperAdminSessionController;
 use App\Http\Controllers\TelegramController;
 use App\Http\Controllers\WeeklyActionPlanController;
+use App\Http\Middleware\CheckBlockedIp;
+use App\Http\Middleware\RecordSecurityTelemetry;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -25,7 +27,7 @@ use Illuminate\Support\Facades\Route;
 // Zero-DB health check for Render & uptime monitors (keeps Neon free tier asleep when idle)
 Route::get('/health', function () {
     return response()->json(['status' => 'ok']);
-});
+})->withoutMiddleware([RecordSecurityTelemetry::class, CheckBlockedIp::class]);
 
 Route::get('/public/stats', function () {
     return response()->json([
@@ -85,6 +87,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/weekly-plans/current', [WeeklyActionPlanController::class, 'current']);
 
     // App Data Routes
+    Route::get('/weekly-plans/{weeklyPlan}/analysis', [WeeklyActionPlanController::class, 'analysis']);
+    Route::post('/weekly-plans/{weeklyPlan}/recommendations', [WeeklyActionPlanController::class, 'recommendations']);
     Route::apiResource('weekly-plans', WeeklyActionPlanController::class);
     Route::patch('daily-metrics/{dailyMetric}', [DailyMetricController::class, 'update']);
 
@@ -93,6 +97,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/users', [UserManagementController::class, 'index']);
         Route::put('/users/{user}/reset-password', [UserManagementController::class, 'adminResetPassword']);
         Route::get('/company-summary', [WeeklyActionPlanController::class, 'companySummary']);
+        Route::get('/company-summary/analysis', [WeeklyActionPlanController::class, 'teamWeeklyAnalysis']);
+        Route::post('/company-summary/recommendations', [WeeklyActionPlanController::class, 'teamRecommendations']);
         Route::get('/member-plan', [WeeklyActionPlanController::class, 'getMemberPlan']);
         Route::get('/team-reports', [WeeklyActionPlanController::class, 'teamReportsSummary']);
 

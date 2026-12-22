@@ -2,12 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\WeeklyRecommendationException;
 use App\Models\WeeklyActionPlan;
 use App\Models\TeamSummaryNote;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 use App\Services\WeeklyPlanService;
+use App\Services\WeeklyMetricAnalysisService;
+use App\Services\WeeklyRecommendationService;
+use App\Services\TeamWeeklyAnalysisService;
+use App\Services\TeamRecommendationService;
+use App\Support\GeminiApiKey;
 use App\Http\Resources\WeeklyPlanResource;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -15,44 +21,19 @@ use Illuminate\Support\Facades\DB;
 
 class WeeklyActionPlanController extends Controller
 {
+    private const TEAM_WEEK_RULES = [
+        'year' => ['required', 'integer', 'between:1,9999'],
+        'month' => ['required', 'integer', 'between:1,12'],
+        'week_number' => ['required', 'integer', 'between:1,5'],
+    ];
+
+    private const AUTOCOMPLETE_RULES = [
+        'autocomplete' => ['sometimes', 'array:field,prefix', 'required_array_keys:field,prefix'],
+        'autocomplete.field' => ['required_with:autocomplete', 'string', 'in:what_worked,what_didnt_work,what_to_improve,what_is_next'],
+        'autocomplete.prefix' => ['nullable', 'string', 'max:600'],
+    ];
+
     public function __construct(protected WeeklyPlanService $planService) {}
-
-    /**
-     * Calculate the Monday start_date for a given Year, Month, and Week (1-5).
-     * Rule: Sunday is a holiday. If the 1st is Sunday, Week 1 starts on Monday the 2nd.
-     */
-    private function resolveExpectedStartDate(int $year, int $month, int $week): string
-    {
-        $firstDayOfMonth = Carbon::createFromDate($year, $month, 1)->startOfDay();
-
-        // If the 1st of the month is Sunday (Holiday), first working day is Monday the 2nd
-        $firstWorkingDay = $firstDayOfMonth->isSunday()
-            ? $firstDayOfMonth->copy()->addDay()
-            : $firstDayOfMonth;
-
-        $week1Monday = $firstWorkingDay->copy()->startOfWeek(Carbon::MONDAY);
-
-        return $week1Monday->addWeeks($week - 1)->format('Y-m-d');
-    }
-
-    /**
-     * Get all unique Monday start_dates belonging to this Month (excluding overlap with next month).
-     */
-    private function resolveMonthStartDates(int $year, int $month): array
-    {
-        $nextMonth = $month === 12 ? 1 : $month + 1;
-        $nextMonthYear = $month === 12 ? $year + 1 : $year;
-        $nextMonthWeek1 = $this->resolveExpectedStartDate($nextMonthYear, $nextMonth, 1);
-
-        $dates = [];
-        for ($w = 1; $w <= 5; $w++) {
-            $d = $this->resolveExpectedStartDate($year, $month, $w);
-            if ($d !== $nextMonthWeek1) {
-                $dates[] = $d;
-            }
-        }
-        return array_values(array_unique($dates));
-    }
 
     public function index(Request $request)
     {
@@ -64,11 +45,11 @@ class WeeklyActionPlanController extends Controller
         $query = $user->weeklyActionPlans()->with('dailyMetrics');
 
         if ($year && $month && $month !== 'all' && $week !== null && $week !== '') {
-            $expectedStartDate = $this->resolveExpectedStartDate((int) $year, (int) $month, (int) $week);
+            $expectedStartDate = $this->planService->resolveExpectedStartDate((int) $year, (int) $month, (int) $week);
 
             // Safe auto-fix: if a row was previously saved with week_number = 1 when it should be 5,
             // just update its week_number to 5 (never deletes any data!)
-            $week5StartDate = $this->resolveExpectedStartDate((int) $year, (int) $month, 5);
+            $week5StartDate = $this->planService->resolveExpectedStartDate((int) $year, (int) $month, 5);
             if ((int) $week === 1 && $week5StartDate !== $expectedStartDate) {
                 $user->weeklyActionPlans()
                     ->where('week_number', 1)
@@ -79,7 +60,7 @@ class WeeklyActionPlanController extends Controller
             $query->whereDate('start_date', $expectedStartDate);
         } else {
             if ($year && $month && $month !== 'all') {
-                $monthDates = $this->resolveMonthStartDates((int) $year, (int) $month);
+                $monthDates = $this->planService->resolveMonthStartDates((int) $year, (int) $month);
                 $query->whereIn(DB::raw('CAST(start_date AS DATE)'), $monthDates);
             } elseif ($year) {
                 $query->whereYear('start_date', $year);
@@ -167,6 +148,43 @@ class WeeklyActionPlanController extends Controller
         }
 
         return new WeeklyPlanResource($weeklyPlan->load('dailyMetrics'));
+    }
+
+    public function analysis(Request $request, WeeklyActionPlan $weeklyPlan, WeeklyMetricAnalysisService $analysisService): JsonResponse
+    {
+        if ($weeklyPlan->user_id !== $request->user()->id) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        return response()->json([
+            'success' => true,
+            'analysis' => $analysisService->analyze($weeklyPlan),
+        ]);
+    }
+
+    public function recommendations(Request $request, WeeklyActionPlan $weeklyPlan, WeeklyRecommendationService $recommendationService): JsonResponse
+    {
+        if ($weeklyPlan->user_id !== $request->user()->id) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $validated = $request->validate(['language' => ['nullable', 'string', 'in:en,km'], ...self::AUTOCOMPLETE_RULES]);
+
+        try {
+            $result = $recommendationService->generate(
+                $weeklyPlan,
+                $validated['language'] ?? 'en',
+                GeminiApiKey::getUserGeminiKey($request),
+                isset($validated['autocomplete']) ? [
+                    'field' => $validated['autocomplete']['field'],
+                    'prefix' => $validated['autocomplete']['prefix'] ?? '',
+                ] : null,
+            );
+        } catch (WeeklyRecommendationException $exception) {
+            return response()->json(['message' => $exception->getMessage()], $exception->statusCode);
+        }
+
+        return response()->json(['success' => true, ...$result]);
     }
 
     public function update(Request $request, WeeklyActionPlan $weeklyPlan): WeeklyPlanResource
@@ -356,7 +374,7 @@ class WeeklyActionPlanController extends Controller
         $year = (int) $validated['year'];
         $month = (int) $validated['month'];
         $weekNumber = (int) $validated['week_number'];
-        $expectedStartDate = $this->resolveExpectedStartDate($year, $month, $weekNumber);
+        $expectedStartDate = $this->planService->resolveExpectedStartDate($year, $month, $weekNumber);
 
         // --- CASE 1: All Users Combined Mode ---
         if ($validated['user_id'] === 'all') {
@@ -474,18 +492,75 @@ class WeeklyActionPlanController extends Controller
         ]);
     }
 
+    public function teamWeeklyAnalysis(Request $request, TeamWeeklyAnalysisService $analysisService): JsonResponse
+    {
+        $validated = $request->validate(self::TEAM_WEEK_RULES);
+
+        return response()->json([
+            'success' => true,
+            'analysis' => $analysisService->analyze(
+                (int) $validated['year'],
+                (int) $validated['month'],
+                (int) $validated['week_number'],
+            ),
+        ]);
+    }
+
+    public function teamRecommendations(Request $request, TeamRecommendationService $recommendationService): JsonResponse
+    {
+        $validated = $request->validate([
+            ...self::TEAM_WEEK_RULES,
+            'language' => ['nullable', 'string', 'in:en,km'],
+            ...self::AUTOCOMPLETE_RULES,
+        ]);
+
+        try {
+            $result = $recommendationService->generate(
+                (int) $validated['year'],
+                (int) $validated['month'],
+                (int) $validated['week_number'],
+                $validated['language'] ?? 'en',
+                GeminiApiKey::getUserGeminiKey($request),
+                isset($validated['autocomplete']) ? [
+                    'field' => $validated['autocomplete']['field'],
+                    'prefix' => $validated['autocomplete']['prefix'] ?? '',
+                ] : null,
+            );
+        } catch (WeeklyRecommendationException $exception) {
+            return response()->json(['message' => $exception->getMessage()], $exception->statusCode);
+        }
+
+        return response()->json(['success' => true, ...$result]);
+    }
+
     public function companySummary(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'year'        => 'required|integer',
+            'year'        => 'required_without:start_date|nullable|integer|between:1,9999',
             'month'       => 'nullable|integer|between:1,12',
             'week_number' => 'nullable|integer|between:1,5',
+            'start_date'  => 'required_with:end_date|nullable|date_format:Y-m-d',
+            'end_date'    => 'required_with:start_date|nullable|date_format:Y-m-d|after_or_equal:start_date',
         ]);
 
-        $year = (int) $validated['year'];
-        $month = !empty($validated['month']) ? (int) $validated['month'] : null;
-        $weekNumber = !empty($validated['week_number']) ? (int) $validated['week_number'] : null;
-        $note = $month !== null && $weekNumber !== null
+        $year = isset($validated['year']) ? (int) $validated['year'] : null;
+        $month = isset($validated['month']) ? (int) $validated['month'] : null;
+        $weekNumber = isset($validated['week_number']) ? (int) $validated['week_number'] : null;
+        $startDate = $validated['start_date'] ?? null;
+        $endDate = $validated['end_date'] ?? null;
+
+        $expectedStartDate = $year && $month && $weekNumber
+            ? $this->planService->resolveExpectedStartDate($year, $month, $weekNumber)
+            : null;
+        $expectedEndDate = $expectedStartDate
+            ? Carbon::parse($expectedStartDate)->addDays(6)->toDateString()
+            : null;
+        $hasCustomRange = $startDate !== null && (
+            $startDate !== $expectedStartDate || $endDate !== $expectedEndDate
+        );
+
+        // Weekly notes belong only to their exact reporting week.
+        $note = $expectedStartDate && ! $hasCustomRange
             ? TeamSummaryNote::where([
                 'year' => $year,
                 'month' => $month,
@@ -506,11 +581,22 @@ class WeeklyActionPlanController extends Controller
 
         $query = WeeklyActionPlan::with(['user:id,name,email', 'dailyMetrics']);
 
-        if ($year && $month && $weekNumber) {
-            $expectedStartDate = $this->resolveExpectedStartDate($year, $month, $weekNumber);
-            $query->whereDate('start_date', $expectedStartDate);
+        if ($hasCustomRange) {
+            // Include plans overlapping the requested dates, even across months or years.
+            $afterEndDate = Carbon::parse($endDate)->addDay()->toDateString();
+            $query->where('start_date', '<', $afterEndDate)
+                ->where('end_date', '>=', $startDate)
+                ->with(['dailyMetrics' => fn ($query) => $query->where('record_date', '>=', $startDate)
+                    ->where('record_date', '<', $afterEndDate)]);
+        } elseif ($expectedStartDate) {
+            $afterStartDate = Carbon::parse($expectedStartDate)->addDay()->toDateString();
+            $afterEndDate = Carbon::parse($expectedEndDate)->addDay()->toDateString();
+            $query->where('start_date', '>=', $expectedStartDate)
+                ->where('start_date', '<', $afterStartDate)
+                ->with(['dailyMetrics' => fn ($query) => $query->where('record_date', '>=', $expectedStartDate)
+                    ->where('record_date', '<', $afterEndDate)]);
         } elseif ($year && $month) {
-            $monthDates = $this->resolveMonthStartDates($year, $month);
+            $monthDates = $this->planService->resolveMonthStartDates($year, $month);
             $query->whereIn(DB::raw('DATE(start_date)'), $monthDates);
         } else {
             $query->whereYear('start_date', $year);
@@ -520,6 +606,17 @@ class WeeklyActionPlanController extends Controller
         }
 
         $plans = $query->get();
+
+        if ($expectedStartDate || $hasCustomRange) {
+            foreach ($plans as $plan) {
+                $planStart = $plan->start_date->toDateString();
+                $planEnd = $plan->end_date->toDateString();
+                $plan->setRelation('dailyMetrics', $plan->dailyMetrics
+                    ->filter(fn ($metric) => $metric->record_date->toDateString() >= $planStart
+                        && $metric->record_date->toDateString() <= $planEnd)
+                    ->values());
+            }
+        }
 
         $totalTargetTraining = $plans->sum('target_completed_training');
         $totalTargetOnboarding = $plans->sum('target_completed_onboarding');
@@ -642,17 +739,20 @@ class WeeklyActionPlanController extends Controller
             'graduation_breakdown' => $graduationBreakdown,
         ];
         $members = $memberBreakdown;
-
-        return response()->json([
-            'success' => true,
+        $report = [
             'notes' => $notes,
             'summary' => $summary,
             'members' => $members,
-            'data' => [
-                'notes' => $notes,
-                'summary' => $summary,
-                'members' => $members,
-            ],
+        ];
+
+        if ($hasCustomRange) {
+            $report['date_range'] = ['start' => $startDate, 'end' => $endDate];
+        }
+
+        return response()->json([
+            'success' => true,
+            ...$report,
+            'data' => $report,
         ]);
     }
 

@@ -8,6 +8,36 @@ use Illuminate\Support\Collection;
 
 class WeeklyPlanService
 {
+    public function resolveExpectedStartDate(int $year, int $month, int $week): string
+    {
+        $firstDayOfMonth = Carbon::createFromDate($year, $month, 1)->startOfDay();
+
+        // If the month begins on Sunday, the first working day is Monday the 2nd.
+        $firstWorkingDay = $firstDayOfMonth->isSunday()
+            ? $firstDayOfMonth->copy()->addDay()
+            : $firstDayOfMonth;
+
+        return $firstWorkingDay->copy()->startOfWeek(Carbon::MONDAY)
+            ->addWeeks($week - 1)->toDateString();
+    }
+
+    public function resolveMonthStartDates(int $year, int $month): array
+    {
+        $nextMonth = $month === 12 ? 1 : $month + 1;
+        $nextMonthYear = $month === 12 ? $year + 1 : $year;
+        $nextMonthWeek1 = $this->resolveExpectedStartDate($nextMonthYear, $nextMonth, 1);
+
+        $dates = [];
+        for ($week = 1; $week <= 5; $week++) {
+            $date = $this->resolveExpectedStartDate($year, $month, $week);
+            if ($date !== $nextMonthWeek1) {
+                $dates[] = $date;
+            }
+        }
+
+        return array_values(array_unique($dates));
+    }
+
     /**
      * Creates a new weekly plan, calculates last week's summary, and spawns daily rows.
      */
