@@ -46,6 +46,7 @@ return [
         'bot_token' => env('TELEGRAM_BOT_TOKEN_BACKUP'),
         'webhook_secret' => env('BACKUP_TELEGRAM_WEBHOOK_SECRET'),
         'admin_ids' => array_values(array_filter(array_map('trim', explode(',', (string) env('BACKUP_TELEGRAM_ADMIN_IDS', ''))))),
+        'channel_id' => env('BACKUP_TELEGRAM_CHANNEL_ID', env('TELEGRAM_CHAT_ID')),
     ],
 
     'backup_github' => [

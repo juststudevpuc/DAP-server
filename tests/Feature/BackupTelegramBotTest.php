@@ -17,6 +17,7 @@ class BackupTelegramBotTest extends TestCase
             'services.telegram_backup.bot_token' => '123456:backup-test-token',
             'services.telegram_backup.webhook_secret' => 'backup-test-secret',
             'services.telegram_backup.admin_ids' => ['123456789'],
+            'services.telegram_backup.channel_id' => '-100123456789',
             'services.backup_github.token' => 'mock-github-token',
             'services.backup_github.repository' => 'example/dap',
             'services.backup_github.ref' => 'main',
@@ -25,7 +26,10 @@ class BackupTelegramBotTest extends TestCase
         // The webhook must work even when Neon is unavailable.
         DB::shouldReceive('connection')->never();
         Http::preventStrayRequests();
-        Http::fake(['https://api.telegram.org/bot123456:backup-test-token/*' => Http::response(['ok' => true])]);
+        Http::fake([
+            'https://api.telegram.org/bot123456:backup-test-token/sendMessage' => Http::response(['ok' => true]),
+            'https://api.telegram.org/bot123456:backup-test-token/answerCallbackQuery' => Http::response(['ok' => true]),
+        ]);
     }
 
     public function test_admin_can_open_menu_with_all_twelve_buttons_without_database_access(): void
@@ -87,7 +91,7 @@ class BackupTelegramBotTest extends TestCase
 
     public function test_admin_callback_acknowledges_future_feature_and_unknown_action(): void
     {
-        foreach (['history' => 'Phase 3', 'export_csv' => 'Phase 4', 'unexpected' => 'Unknown menu action'] as $action => $expected) {
+        foreach (['compute' => 'Phase 5', 'ai_summary' => 'Phase 6', 'unexpected' => 'Unknown menu action'] as $action => $expected) {
             $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(123456789, $action), $this->headers())
                 ->assertOk();
 
@@ -184,12 +188,121 @@ class BackupTelegramBotTest extends TestCase
 
     public function test_unauthorized_administrative_actions_do_not_contact_github(): void
     {
-        foreach (['backup_confirm', 'schedule', 'schedule_enable', 'schedule_disable'] as $action) {
+        foreach (['backup_confirm', 'schedule', 'schedule_enable', 'schedule_disable', 'history', 'archive_download:123', 'archive_verify:123', 'archive_export_sql:123', 'archive_export_csv:123'] as $action) {
             $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(987654321, $action), $this->headers())
                 ->assertOk();
         }
 
         Http::assertNotSent(fn (Request $request) => str_starts_with($request->url(), 'https://api.github.com/'));
+    }
+
+    public function test_history_lists_delivered_backups_and_excludes_daily_limit_skips(): void
+    {
+        Http::fake([
+            'https://api.github.com/repos/example/dap/actions/workflows/neon-telegram-backup.yml/runs*' => Http::response(['workflow_runs' => [
+                ['id' => 123, 'updated_at' => '2026-12-23T15:00:00Z'],
+                ['id' => 124, 'updated_at' => '2026-12-23T16:00:00Z'],
+            ]]),
+            'https://api.github.com/repos/example/dap/actions/runs/123/jobs*' => Http::response($this->backupJob()),
+            'https://api.github.com/repos/example/dap/actions/runs/124/jobs*' => Http::response($this->backupJob('skipped')),
+        ]);
+
+        $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(123456789, 'history'), $this->headers())->assertOk();
+
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/sendMessage')
+            && $request['reply_markup']['inline_keyboard'][0][0]['callback_data'] === 'archive_download:123'
+            && $request['reply_markup']['inline_keyboard'][0][1]['callback_data'] === 'archive_verify:123'
+            && ! str_contains($request['text'], '124'));
+    }
+
+    public function test_download_forwards_original_encrypted_file_to_authorized_admin(): void
+    {
+        $this->fakeArchive('encrypted-data');
+
+        $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(123456789, 'archive_download:123'), $this->headers())->assertOk();
+
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/forwardMessage')
+            && $request['from_chat_id'] === '-100123456789' && $request['chat_id'] === 123456789 && $request['message_id'] === 42);
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/getFile'));
+    }
+
+    public function test_verify_hashes_actual_telegram_file_and_reports_match(): void
+    {
+        $this->fakeArchive('encrypted-data');
+
+        $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(123456789, 'archive_verify:123'), $this->headers())->assertOk();
+
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/sendMessage') && str_contains($request['text'], 'SHA-256 PASSED'));
+    }
+
+    public function test_verify_reports_mismatch_for_changed_bytes_of_same_size(): void
+    {
+        $this->fakeArchive('encrypted-data', 'encrypted-xxxx');
+
+        $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(123456789, 'archive_verify:123'), $this->headers())->assertOk();
+
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/sendMessage') && str_contains($request['text'], 'SHA-256 MISMATCH'));
+    }
+
+    public function test_verify_large_archive_explains_limit_without_downloading(): void
+    {
+        $this->fakeArchive('encrypted-data', null, 21000000);
+
+        $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(123456789, 'archive_verify:123'), $this->headers())->assertOk();
+
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/sendMessage') && str_contains($request['text'], '20 MB'));
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/forwardMessage') || str_ends_with($request->url(), '/getFile'));
+    }
+
+    public function test_sql_and_csv_exports_dispatch_only_offline_workflow_with_verified_source_metadata(): void
+    {
+        $this->fakeArchive('encrypted-data');
+        Http::fake(['https://api.github.com/repos/example/dap/actions/workflows/neon-telegram-export.yml/dispatches' => Http::response(['workflow_run_id' => 555], 200)]);
+
+        foreach (['sql', 'csv'] as $format) {
+            $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(123456789, "archive_export_{$format}:123"), $this->headers())->assertOk();
+            Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/neon-telegram-export.yml/dispatches')
+                && $request['inputs']['format'] === $format
+                && $request['inputs']['file_id'] === 'mock-file-id'
+                && $request['inputs']['sha256'] === hash('sha256', 'encrypted-data')
+                && $request['inputs']['size'] === (string) strlen('encrypted-data'));
+        }
+
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/neon-telegram-backup.yml/dispatches'));
+    }
+
+    public function test_large_backup_export_is_rejected_before_workflow_dispatch(): void
+    {
+        $this->fakeArchive('encrypted-data', null, 21000000);
+
+        $this->postJson('/api/backup-telegram/webhook', $this->callbackPayload(123456789, 'archive_export_csv:123'), $this->headers())->assertOk();
+
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/sendMessage') && str_contains($request['text'], '20 MB'));
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/dispatches'));
+    }
+
+    private function backupJob(string $conclusion = 'success'): array
+    {
+        return ['jobs' => [['id' => 321, 'steps' => [[
+            'name' => 'Create and deliver encrypted backup', 'conclusion' => $conclusion, 'completed_at' => '2026-12-23T15:00:00Z',
+        ]]]]];
+    }
+
+    private function fakeArchive(string $expected, ?string $actual = null, ?int $reportedSize = null): void
+    {
+        $filename = 'dap_prod_2026-12-23_15-00-00.dump.enc';
+        $size = $reportedSize ?? strlen($expected);
+        $sha = hash('sha256', $expected);
+        Http::fake([
+            'https://api.github.com/repos/example/dap/actions/runs/123' => Http::response(['path' => '.github/workflows/neon-telegram-backup.yml@main']),
+            'https://api.github.com/repos/example/dap/actions/runs/123/jobs*' => Http::response($this->backupJob()),
+            'https://api.github.com/repos/example/dap/actions/jobs/321/logs' => Http::response("Encrypted SHA-256   : {$sha}\nDocument          : {$filename}\nDocument size     : {$size} bytes\nMessage ID        : 42\nDelivery status   : SUCCESS\n"),
+            'https://api.telegram.org/bot123456:backup-test-token/forwardMessage' => Http::response(['ok' => true, 'result' => ['document' => [
+                'file_name' => $filename, 'file_size' => $size, 'file_id' => 'mock-file-id',
+            ]]]),
+            'https://api.telegram.org/bot123456:backup-test-token/getFile' => Http::response(['ok' => true, 'result' => ['file_path' => 'documents/file_1.enc']]),
+            'https://api.telegram.org/file/bot123456:backup-test-token/documents/file_1.enc' => Http::response($actual ?? $expected),
+        ]);
     }
 
     private function headers(): array

@@ -1,0 +1,51 @@
+name: Offline Telegram Backup Export
+
+on:
+  workflow_dispatch:
+    inputs:
+      format:
+        type: choice
+        options: [sql, csv]
+        required: true
+      file_id:
+        type: string
+        required: true
+      filename:
+        type: string
+        required: true
+      sha256:
+        type: string
+        required: true
+      size:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-telegram-backup-export
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out conversion script
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Convert existing encrypted backup offline
+        shell: bash
+        env:
+          EXPORT_FORMAT: ${{ inputs.format }}
+          SOURCE_FILE_ID: ${{ inputs.file_id }}
+          SOURCE_FILENAME: ${{ inputs.filename }}
+          SOURCE_SHA256: ${{ inputs.sha256 }}
+          SOURCE_SIZE: ${{ inputs.size }}
+          TELEGRAM_BOT_TOKEN_BACKUP: ${{ secrets.TELEGRAM_BOT_TOKEN_BACKUP || secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: bash scripts/export_telegram_backup.sh
